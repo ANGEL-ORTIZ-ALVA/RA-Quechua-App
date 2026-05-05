@@ -13,7 +13,11 @@ const List<String> kAvatarEmojis = [
   '🌈', '🪶', '🏺', '⭐', '🔥', '🌺',
 ];
 
-// ─── DEFINICIÓN DE NIVELES (v18: Reestructuración pedagógica) ───
+// ─── DEFINICIÓN DE NIVELES (v23: Reestructuración pedagógica lingüística) ───
+// Fuente: Municipalidad de Lima — Curso de Quechua en Línea (Básico 1)
+// Básico:     Vocales, Alfabeto, Saludos, Números
+// Intermedio: Colores, Animales, Naturaleza, Familia
+// Avanzado:   Figuras, Gramática, Frases, Oraciones
 class LevelDefinition {
   final String name;
   final String nameQuechua;
@@ -36,26 +40,26 @@ final List<LevelDefinition> kLevels = [
   LevelDefinition(
     name: 'Básico',
     nameQuechua: 'Qallariq',
-    description: 'Fonética, números y colores',
+    description: 'Fonética, alfabeto, saludos y pronombres',
     icon: Icons.school,
     color: AppColors.success,
-    moduleIds: [7, 8, 4, 6], // Vocales, Alfabeto, Números, Colores
+    moduleIds: [7, 8, 5, 10], // Vocales, Alfabeto, Saludos, Pronombres
   ),
   LevelDefinition(
     name: 'Intermedio',
     nameQuechua: 'Yachaq',
-    description: 'Vocabulario temático y figuras geométricas',
+    description: 'Números, verbos, gramática y colores',
     icon: Icons.trending_up,
     color: AppColors.info,
-    moduleIds: [5, 1, 2, 9], // Saludos, Animales, Naturaleza, Figuras
+    moduleIds: [4, 11, 12, 6], // Números, Verbos, Gramática, Colores
   ),
   LevelDefinition(
     name: 'Avanzado',
     nameQuechua: "Hamawt'a",
-    description: 'Cultura, gramática, frases y oraciones',
+    description: 'Animales, naturaleza, familia y figuras con AR',
     icon: Icons.whatshot,
     color: const Color(0xFF6A1B9A),
-    moduleIds: [3, 12, 10, 11], // Familia, Gramática, Frases, Oraciones
+    moduleIds: [1, 2, 3, 9], // Animales, Naturaleza, Familia, Figuras
   ),
 ];
 
@@ -73,7 +77,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _totalLearnedWords = 0;
   int _totalWordsInApp = 0;
   Map<int, int> _moduleProgress = {};
-  Map<int, int> _moduleTotalWords = {}; // Total de palabras por módulo (dinámico)
+  Map<int, int> _moduleTotalWords = {};
   Map<int, double> _moduleEvalScores = {};
   int _masteredModulesCount = 0;
   int _streakDays = 0;
@@ -133,7 +137,7 @@ class _HomeScreenState extends State<HomeScreen> {
         total += learned;
         totalWords += wordCount;
 
-        // Maestría: ≥50% de las palabras aprendidas + ≥70% en evaluación
+        // Maestría: ≥50% palabras aprendidas + ≥70% en evaluación
         final threshold = (wordCount * 0.5).ceil();
         if (learned >= threshold && bestScore >= 70) {
           mastered++;
@@ -141,7 +145,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       // Calcular niveles desbloqueados
-      final unlocked = <int>{0}; // Básico siempre
+      final unlocked = <int>{0}; // Básico siempre desbloqueado
       for (int i = 0; i < kLevels.length - 1; i++) {
         final levelModuleIds = kLevels[i].moduleIds;
         final allMastered = levelModuleIds.every((id) {
@@ -190,10 +194,15 @@ class _HomeScreenState extends State<HomeScreen> {
     await _loadStreak();
   }
 
+  // ─── SALUDO DINÁMICO — corregido según material oficial ───
+  // Fuente: Municipalidad de Lima, Básico 1 (Clase 1)
+  // Allin punchaw = Buenos días  (5:00–11:59)
+  // Allin suka    = Buenas tardes (12:00–17:59)  ← corregido de 'Allin chisi'
+  // Allin tuta    = Buenas noches (18:00–4:59)
   String _getGreeting() {
     final hour = DateTime.now().hour;
     if (hour >= 5 && hour < 12) return 'Allin punchaw';
-    if (hour >= 12 && hour < 18) return 'Allin chisi';
+    if (hour >= 12 && hour < 18) return 'Allin suka';
     return 'Allin tuta';
   }
 
@@ -216,7 +225,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// Verifica si un módulo tiene maestría (dinámico según total de palabras)
   bool _isModuleMastered(int moduleId) {
     final learned = _moduleProgress[moduleId] ?? 0;
     final score = _moduleEvalScores[moduleId] ?? 0.0;
@@ -279,7 +287,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ─── SECCIÓN DE NIVEL ───
   Widget _buildLevelSection(LevelDefinition level, int levelIndex, bool isUnlocked, bool isDark) {
     int levelLearned = 0;
     int levelTotal = 0;
