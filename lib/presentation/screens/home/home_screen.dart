@@ -216,7 +216,7 @@ class _HomeTabState extends State<_HomeTab> {
     }
 
     // Calcular completado por nivel
-    double _calcLevelCompletion(String level) {
+    double calcLevelCompletion(String level) {
       final lvMods = modules.where((m) => m.level == level).toList();
       if (lvMods.isEmpty) return 0;
       final total = lvMods.fold<double>(
@@ -230,8 +230,8 @@ class _HomeTabState extends State<_HomeTab> {
         _modules = modules;
         _moduleProgress = progressMap;
         _localXP = prefs.getInt('total_xp') ?? 0;
-        _basicoCompletion = _calcLevelCompletion('basico');
-        _intermedioCompletion = _calcLevelCompletion('intermedio');
+        _basicoCompletion = calcLevelCompletion('basico');
+        _intermedioCompletion = calcLevelCompletion('intermedio');
         _isLoading = false;
       });
     }
@@ -247,6 +247,19 @@ class _HomeTabState extends State<_HomeTab> {
       map[key]!.sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
     }
     return map;
+  }
+
+  // ─── UTILIDAD: color del módulo legible en dark mode ───────────
+  // Aclara el color del módulo si su luminancia es muy baja, evitando
+  // que los subtítulos Quechua sean ilegibles sobre fondos oscuros.
+  Color _readableModuleColor(Color mc, bool isDark) {
+    if (!isDark) return mc;
+    final hsl = HSLColor.fromColor(mc);
+    // Garantiza luminancia mínima de 0.60 en dark mode
+    if (hsl.lightness < 0.60) {
+      return hsl.withLightness(0.72).toColor();
+    }
+    return mc;
   }
 
   @override
@@ -586,6 +599,9 @@ class _HomeTabState extends State<_HomeTab> {
     final completed = pct >= 100;
     final mc = AppColors.getModuleColor(module.id ?? 1);
 
+    // FIX dark mode: asegura legibilidad del subtítulo Quechua
+    final mcReadable = _readableModuleColor(mc, isDark);
+
     return GestureDetector(
       onTap: () async {
         await Navigator.push(context,
@@ -616,11 +632,16 @@ class _HomeTabState extends State<_HomeTab> {
             width: 46,
             height: 46,
             decoration: BoxDecoration(
-              color: mc.withOpacity(isDark ? 0.2 : 0.1),
+              // FIX dark mode: icono del módulo más visible en fondo oscuro
+              color: isDark
+                  ? mcReadable.withOpacity(0.18)
+                  : mc.withOpacity(0.1),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Icon(AppColors.getModuleIcon(module.icon),
-                color: mc, size: 24),
+                // FIX dark mode: icono con color aclarado
+                color: mcReadable,
+                size: 24),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -644,9 +665,11 @@ class _HomeTabState extends State<_HomeTab> {
                     ),
                 ]),
                 const SizedBox(height: 2),
+                // FIX dark mode: subtítulo Quechua con color legible
                 Text(module.nameQuechua,
-                    style: AppTextStyles.bodySmall
-                        .copyWith(color: mc, fontWeight: FontWeight.w500)),
+                    style: AppTextStyles.bodySmall.copyWith(
+                        color: mcReadable,
+                        fontWeight: FontWeight.w500)),
                 const SizedBox(height: 7),
                 Row(children: [
                   Expanded(
@@ -656,7 +679,7 @@ class _HomeTabState extends State<_HomeTab> {
                         value: pct / 100,
                         backgroundColor:
                         mc.withOpacity(isDark ? 0.15 : 0.1),
-                        valueColor: AlwaysStoppedAnimation<Color>(mc),
+                        valueColor: AlwaysStoppedAnimation<Color>(mcReadable),
                         minHeight: 5,
                       ),
                     ),
@@ -666,7 +689,7 @@ class _HomeTabState extends State<_HomeTab> {
                     started ? '${pct.toInt()}%' : 'Nuevo',
                     style: AppTextStyles.bodySmall.copyWith(
                         color: started
-                            ? mc
+                            ? mcReadable
                             : (isDark
                             ? Colors.white38
                             : AppColors.textSecondary),
@@ -680,7 +703,8 @@ class _HomeTabState extends State<_HomeTab> {
           const SizedBox(width: 8),
           Icon(Icons.arrow_forward_ios,
               size: 13,
-              color: isDark ? Colors.white24 : AppColors.textSecondary),
+              // FIX dark mode: flecha más visible
+              color: isDark ? Colors.white38 : AppColors.textSecondary),
         ]),
       ),
     );
@@ -688,27 +712,31 @@ class _HomeTabState extends State<_HomeTab> {
 
   // ─── TARJETA DE MÓDULO BLOQUEADO ───
   Widget _buildLockedModuleCard(ModuleModel module, bool isDark) {
+    // FIX dark mode: colores más claros para contraste en fondo oscuro
+    final lockedTextColor = isDark ? Colors.grey.shade300 : Colors.grey.shade500;
+    final lockedIconColor = isDark ? Colors.grey.shade300 : Colors.grey.shade400;
+    final lockedBgColor   = isDark ? Colors.white.withOpacity(0.06) : Colors.grey.shade100;
+    final lockedIconBg    = isDark ? Colors.white.withOpacity(0.08) : Colors.grey.withOpacity(0.1);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark
-            ? Colors.white.withOpacity(0.03)
-            : Colors.grey.shade100,
+        color: lockedBgColor,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-            color: Colors.grey.withOpacity(0.2), width: 1),
+            color: Colors.grey.withOpacity(isDark ? 0.25 : 0.2), width: 1),
       ),
       child: Row(children: [
         Container(
           width: 46,
           height: 46,
           decoration: BoxDecoration(
-            color: Colors.grey.withOpacity(0.1),
+            color: lockedIconBg,
             borderRadius: BorderRadius.circular(12),
           ),
           child: Icon(Icons.lock_outline,
-              color: Colors.grey.shade400, size: 22),
+              color: lockedIconColor, size: 22),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -718,17 +746,17 @@ class _HomeTabState extends State<_HomeTab> {
               Text(module.name,
                   style: AppTextStyles.bodyLarge.copyWith(
                       fontWeight: FontWeight.w600,
-                      color: Colors.grey.shade400)),
+                      color: lockedTextColor)),
               const SizedBox(height: 2),
               Text(module.nameQuechua,
                   style: AppTextStyles.bodySmall.copyWith(
-                      color: Colors.grey.shade400,
+                      color: lockedTextColor.withOpacity(0.75),
                       fontWeight: FontWeight.w500)),
             ],
           ),
         ),
         Icon(Icons.lock_outline,
-            size: 14, color: Colors.grey.shade400),
+            size: 14, color: lockedIconColor),
       ]),
     );
   }
