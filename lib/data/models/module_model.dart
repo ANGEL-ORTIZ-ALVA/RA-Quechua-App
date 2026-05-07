@@ -1,3 +1,5 @@
+/// Modelo de Módulo — Arquitectura Option A (v24)
+/// Incluye nivel (basico/intermedio/avanzado) y bloque pedagógico (A-I).
 class ModuleModel {
   final int? id;
   final String name;
@@ -6,6 +8,11 @@ class ModuleModel {
   final String icon;
   final int orderIndex;
 
+  // Estructura pedagógica lingüística
+  final String level;      // 'basico' | 'intermedio' | 'avanzado'
+  final String block;      // 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I'
+  final String blockName;  // 'Fundamentos' | 'Descripción y vocabulario' | etc.
+
   ModuleModel({
     this.id,
     required this.name,
@@ -13,6 +20,9 @@ class ModuleModel {
     required this.description,
     required this.icon,
     required this.orderIndex,
+    this.level = 'basico',
+    this.block = 'A',
+    this.blockName = '',
   });
 
   factory ModuleModel.fromMap(Map<String, dynamic> map) {
@@ -23,6 +33,9 @@ class ModuleModel {
       description: map['description'] as String,
       icon: map['icon'] as String,
       orderIndex: map['order_index'] as int,
+      level: map['level'] as String? ?? 'basico',
+      block: map['block'] as String? ?? 'A',
+      blockName: map['block_name'] as String? ?? '',
     );
   }
 
@@ -34,11 +47,31 @@ class ModuleModel {
       'description': description,
       'icon': icon,
       'order_index': orderIndex,
+      'level': level,
+      'block': block,
+      'block_name': blockName,
     };
   }
 
-  @override
-  String toString() {
-    return 'ModuleModel{id: $id, name: $name, nameQuechua: $nameQuechua}';
+  /// Nombre del nivel en español para mostrar en UI.
+  String get levelDisplay {
+    switch (level) {
+      case 'intermedio': return 'Intermedio';
+      case 'avanzado': return 'Avanzado';
+      default: return 'Básico';
+    }
   }
+
+  /// Nombre del nivel en Quechua Chanka.
+  String get levelQuechua {
+    switch (level) {
+      case 'intermedio': return 'Yachaq';
+      case 'avanzado': return "Hamawt'a";
+      default: return 'Qallariq';
+    }
+  }
+
+  @override
+  String toString() =>
+      'ModuleModel{id: $id, name: $name, level: $level, block: $block}';
 }

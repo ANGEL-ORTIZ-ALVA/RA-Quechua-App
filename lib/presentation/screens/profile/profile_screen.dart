@@ -70,12 +70,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _resetProgress() async {
     final db = await DatabaseHelper.instance.database;
-    await db.delete('progress');
+    // FIX: tabla renombrada a lesson_progress en v24+
+    await db.delete('lesson_progress');
     await db.delete('evaluations');
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('streak_count', 0);
     await prefs.remove('last_active_date');
+    await prefs.setInt('total_xp', 0);
 
     // Recargar logros después del reinicio
     final achievements = await AchievementsHelper.getAchievements();
@@ -107,43 +109,49 @@ class _ProfileScreenState extends State<ProfileScreen> {
       body: SafeArea(
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
-            : SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Mi Perfil',
-                style: AppTextStyles.h1.copyWith(
-                  color: isDark ? Colors.white : null,
+            : RefreshIndicator(
+          onRefresh: _loadProfile,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(24),
+            // FIX: child aquí dentro de SingleChildScrollView,
+            // no a nivel de RefreshIndicator
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Mi Perfil',
+                  style: AppTextStyles.h1.copyWith(
+                    color: isDark ? Colors.white : null,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 32),
-              _buildProfileHeader(isDark),
-              const SizedBox(height: 32),
+                const SizedBox(height: 32),
+                _buildProfileHeader(isDark),
+                const SizedBox(height: 32),
 
-              // ─── LOGROS / INSIGNIAS ───
-              _buildAchievementsSection(isDark),
-              const SizedBox(height: 32),
+                // ─── LOGROS / INSIGNIAS ───
+                _buildAchievementsSection(isDark),
+                const SizedBox(height: 32),
 
-              _buildSection('Elige tu avatar', isDark),
-              const SizedBox(height: 12),
-              _buildAvatarGrid(isDark),
-              const SizedBox(height: 32),
+                _buildSection('Elige tu avatar', isDark),
+                const SizedBox(height: 12),
+                _buildAvatarGrid(isDark),
+                const SizedBox(height: 32),
 
-              _buildSection('Nombre', isDark),
-              const SizedBox(height: 12),
-              _buildNameField(isDark),
-              const SizedBox(height: 32),
+                _buildSection('Nombre', isDark),
+                const SizedBox(height: 12),
+                _buildNameField(isDark),
+                const SizedBox(height: 32),
 
-              _buildSection('Fecha de nacimiento', isDark),
-              const SizedBox(height: 12),
-              _buildBirthdayField(isDark),
-              const SizedBox(height: 40),
+                _buildSection('Fecha de nacimiento', isDark),
+                const SizedBox(height: 12),
+                _buildBirthdayField(isDark),
+                const SizedBox(height: 40),
 
-              _buildDangerZone(isDark),
-              const SizedBox(height: 32),
-            ],
+                _buildDangerZone(isDark),
+                const SizedBox(height: 32),
+              ],
+            ),
           ),
         ),
       ),
@@ -188,7 +196,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          // Badge counter
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             decoration: BoxDecoration(
@@ -221,7 +228,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _buildAchievementsSection(bool isDark) {
     final unlockedCount = _achievements.where((a) => a.isUnlocked).length;
 
-    // Agrupar por categoría
     final categories = <String, List<Achievement>>{};
     for (var a in _achievements) {
       categories.putIfAbsent(a.category, () => []).add(a);
@@ -585,8 +591,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       final parts = dateStr.split('-');
       final months = [
-        '', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-        'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+        '',
+        'Enero',
+        'Febrero',
+        'Marzo',
+        'Abril',
+        'Mayo',
+        'Junio',
+        'Julio',
+        'Agosto',
+        'Septiembre',
+        'Octubre',
+        'Noviembre',
+        'Diciembre'
       ];
       return '${parts[2]} de ${months[int.parse(parts[1])]} de ${parts[0]}';
     } catch (_) {

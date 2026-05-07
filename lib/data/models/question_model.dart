@@ -1,4 +1,4 @@
-import 'word_model.dart';
+import 'item_model.dart';
 
 /// Tipos de pregunta en la evaluación
 enum QuestionType {
@@ -6,18 +6,24 @@ enum QuestionType {
   spanishToQuechua, // Muestra palabra español → elige quechua
   audioToSpanish,   // Reproduce audio → elige español
   imageToQuechua,   // Muestra imagen → elige quechua
-  fillInBlank,      // Escribe la palabra quechua (con pista de consonantes)
+  fillInBlank,      // Escribe la palabra quechua
   scramble,         // Ordena las letras desordenadas
 }
 
+/// v24: QuestionModel usa ItemModel (reemplaza WordModel).
+/// Los campos de acceso siguen siendo compatibles con la UI existente.
 class QuestionModel {
-  final WordModel correctWord;
+  /// Item correcto — antes era WordModel, ahora es ItemModel.
+  /// Alias: correctWord mantenido para compatibilidad con ResultsScreen.
+  final ItemModel correctWord;
+
   final List<String> options;
   final QuestionType type;
 
-  /// Para multiple-choice: una opción seleccionada.
-  /// Para fillInBlank: la palabra completa escrita por el usuario.
-  /// Para scramble: la palabra construida letra por letra.
+  /// Respuesta seleccionada por el usuario.
+  /// - multiple choice: una opción del listado
+  /// - fillInBlank: texto escrito
+  /// - scramble: letras construidas
   String? selectedAnswer;
 
   QuestionModel({
@@ -29,58 +35,49 @@ class QuestionModel {
   bool get isAnswered {
     if (selectedAnswer == null || selectedAnswer!.isEmpty) return false;
     if (type == QuestionType.fillInBlank) {
-      // El usuario debe escribir algo con al menos 2 caracteres
       return selectedAnswer!.trim().length >= 2;
     }
     if (type == QuestionType.scramble) {
-      return selectedAnswer!.length == correctWord.wordQuechua.length;
+      return selectedAnswer!.length == correctWord.contentQuechua.length;
     }
     return true;
   }
 
-  /// La respuesta correcta "canónica" (para display en results screen).
+  /// Respuesta canónica correcta para comparación y display.
   String get correctAnswer {
     switch (type) {
       case QuestionType.spanishToQuechua:
       case QuestionType.imageToQuechua:
       case QuestionType.fillInBlank:
       case QuestionType.scramble:
-        return correctWord.wordQuechua;
+        return correctWord.contentQuechua;
       case QuestionType.quechuaToSpanish:
       case QuestionType.audioToSpanish:
-        return correctWord.wordSpanish;
+        return correctWord.contentSpanish;
     }
   }
 
   bool get isCorrect {
     if (selectedAnswer == null || selectedAnswer!.isEmpty) return false;
     if (type == QuestionType.fillInBlank) {
-      // Comparar la palabra completa, case-insensitive, sin espacios extra
       return selectedAnswer!.trim().toLowerCase() ==
-          correctWord.wordQuechua.toLowerCase();
+          correctWord.contentQuechua.toLowerCase();
     }
     if (type == QuestionType.scramble) {
       return selectedAnswer!.toLowerCase() ==
-          correctWord.wordQuechua.toLowerCase();
+          correctWord.contentQuechua.toLowerCase();
     }
     return selectedAnswer == correctAnswer;
   }
 
-  /// Etiqueta del tipo de pregunta
   String get typeLabel {
     switch (type) {
-      case QuestionType.quechuaToSpanish:
-        return '¿Qué significa en español?';
-      case QuestionType.spanishToQuechua:
-        return '¿Cómo se dice en quechua?';
-      case QuestionType.audioToSpanish:
-        return 'Escucha y selecciona';
-      case QuestionType.imageToQuechua:
-        return '¿Cómo se llama en quechua?';
-      case QuestionType.fillInBlank:
-        return 'Escribe la palabra en quechua';
-      case QuestionType.scramble:
-        return 'Ordena las letras correctamente';
+      case QuestionType.quechuaToSpanish:  return '¿Qué significa en español?';
+      case QuestionType.spanishToQuechua:  return '¿Cómo se dice en quechua?';
+      case QuestionType.audioToSpanish:    return 'Escucha y selecciona';
+      case QuestionType.imageToQuechua:    return '¿Cómo se llama en quechua?';
+      case QuestionType.fillInBlank:       return 'Escribe la palabra en quechua';
+      case QuestionType.scramble:          return 'Ordena las letras correctamente';
     }
   }
 }

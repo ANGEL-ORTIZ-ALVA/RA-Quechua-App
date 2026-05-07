@@ -1,22 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
-import '../../../core/utils/streak_helper.dart';
-import '../../../core/utils/achievements_helper.dart';
-import '../../../data/models/word_model.dart';
-import '../../../data/datasources/database_helper.dart';
+import '../../../data/models/item_model.dart';
 import '../ar_view/ar_view_screen.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
+/// Pantalla de detalle de un ítem individual.
+/// Se usa cuando el usuario toca un ítem desde ModuleScreen o LessonDetailScreen
+/// para ver imagen, pronunciación, audio y modelo 3D completos.
 class LessonScreen extends StatefulWidget {
-  final WordModel word;
+  final ItemModel item;
   final Color moduleColor;
 
   const LessonScreen({
     super.key,
-    required this.word,
+    required this.item,
     required this.moduleColor,
   });
 
@@ -25,22 +25,18 @@ class LessonScreen extends StatefulWidget {
 }
 
 class _LessonScreenState extends State<LessonScreen> {
-  bool _isLearned = false;
-  bool _isLoading = true;
-
   final AudioPlayer _audioPlayer = AudioPlayer();
   bool _isPlayingAudio = false;
 
   bool get _hasModel3D =>
-      widget.word.model3dPath != null && widget.word.model3dPath!.isNotEmpty;
+      widget.item.model3dPath != null && widget.item.model3dPath!.isNotEmpty;
 
   bool get _hasAudio =>
-      widget.word.audioPath != null && widget.word.audioPath!.isNotEmpty;
+      widget.item.audioPath != null && widget.item.audioPath!.isNotEmpty;
 
   @override
   void initState() {
     super.initState();
-    _loadLearnedStatus();
     _setupAudioListeners();
   }
 
@@ -52,9 +48,7 @@ class _LessonScreenState extends State<LessonScreen> {
     });
 
     _audioPlayer.onPlayerComplete.listen((_) {
-      if (mounted) {
-        setState(() => _isPlayingAudio = false);
-      }
+      if (mounted) setState(() => _isPlayingAudio = false);
     });
   }
 
@@ -64,35 +58,10 @@ class _LessonScreenState extends State<LessonScreen> {
     super.dispose();
   }
 
-  Future<void> _loadLearnedStatus() async {
-    final isLearned =
-    await DatabaseHelper.instance.isWordLearned(widget.word.id!);
-    setState(() {
-      _isLearned = isLearned;
-      _isLoading = false;
-    });
-  }
-
-  Future<void> _toggleLearned() async {
-    final newStatus = !_isLearned;
-    setState(() => _isLearned = newStatus);
-    await DatabaseHelper.instance.toggleWordLearned(widget.word.id!, newStatus);
-
-    if (newStatus) {
-      await StreakHelper.recordActivity();
-      // Verificar y notificar logros nuevos
-      if (mounted) {
-        await AchievementsHelper.checkAndNotify(context);
-      }
-    }
-
-    _showLearnedFeedback();
-  }
-
   Future<void> _playAudio() async {
-    final audioUrl = widget.word.audioPath;
+    final audioUrl = widget.item.audioPath;
     if (audioUrl == null || audioUrl.isEmpty) {
-      _showSnackBar('Audio no disponible para esta palabra', AppColors.warning);
+      _showSnackBar('Audio no disponible para este ítem', AppColors.warning);
       return;
     }
 
@@ -103,7 +72,6 @@ class _LessonScreenState extends State<LessonScreen> {
       }
       setState(() => _isPlayingAudio = true);
 
-      // Descargar/cachear el audio primero, luego reproducir local
       final file = await DefaultCacheManager()
           .getSingleFile(audioUrl)
           .timeout(const Duration(seconds: 10));
@@ -118,6 +86,7 @@ class _LessonScreenState extends State<LessonScreen> {
       }
     }
   }
+
   void _openArView() {
     if (_isPlayingAudio) _audioPlayer.stop();
 
@@ -125,7 +94,12 @@ class _LessonScreenState extends State<LessonScreen> {
       context,
       MaterialPageRoute(
         builder: (context) => ArViewScreen(
-          word: widget.word,
+          modelUrl: widget.item.model3dPath ?? '',
+          wordQuechua: widget.item.contentQuechua,
+          wordSpanish: widget.item.contentSpanish,
+          phonetic: widget.item.phonetic,
+          audioPath: widget.item.audioPath ?? '',
+          itemId: widget.item.id ?? 0,
           moduleColor: widget.moduleColor,
         ),
       ),
@@ -143,28 +117,11 @@ class _LessonScreenState extends State<LessonScreen> {
         foregroundColor: AppColors.textLight,
         elevation: 0,
         title: Text(
-          'Lección',
+          'Detalle',
           style: AppTextStyles.h3.copyWith(color: AppColors.textLight),
         ),
-        actions: [
-          if (!_isLoading)
-            IconButton(
-              icon: Icon(
-                _isLearned ? Icons.check_circle : Icons.check_circle_outline,
-                color: AppColors.textLight,
-              ),
-              onPressed: _toggleLearned,
-            ),
-        ],
       ),
-      body: _isLoading
-          ? Center(
-        child: CircularProgressIndicator(
-          valueColor:
-          AlwaysStoppedAnimation<Color>(widget.moduleColor),
-        ),
-      )
-          : SingleChildScrollView(
+      body: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -173,8 +130,6 @@ class _LessonScreenState extends State<LessonScreen> {
             _buildMainCard(isDark),
             const SizedBox(height: 16),
             _buildPhoneticCard(isDark),
-            const SizedBox(height: 16),
-            _buildLearnedButton(),
             const SizedBox(height: 16),
             _buildActionButtons(),
             const SizedBox(height: 24),
@@ -205,7 +160,7 @@ class _LessonScreenState extends State<LessonScreen> {
         child: Column(
           children: [
             Text(
-              widget.word.wordQuechua,
+              widget.item.contentQuechua,
               style: AppTextStyles.h1.copyWith(
                 color: AppColors.textLight,
                 fontSize: 36,
@@ -214,12 +169,33 @@ class _LessonScreenState extends State<LessonScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              widget.word.wordSpanish,
+              widget.item.contentSpanish,
               style: AppTextStyles.h2.copyWith(
                 color: AppColors.textLight.withOpacity(0.9),
               ),
               textAlign: TextAlign.center,
             ),
+            // Tipo de ítem (sufijo, frase, número, etc.)
+            if (widget.item.itemType != 'word') ...[
+              const SizedBox(height: 8),
+              Container(
+                padding:
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  widget.item.itemType.toUpperCase(),
+                  style: AppTextStyles.bodySmall.copyWith(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -236,7 +212,7 @@ class _LessonScreenState extends State<LessonScreen> {
           borderRadius: BorderRadius.circular(16),
         ),
         child: Container(
-          height: 280,
+          height: 260,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             gradient: LinearGradient(
@@ -250,10 +226,10 @@ class _LessonScreenState extends State<LessonScreen> {
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(16),
-            child: widget.word.imagePath != null &&
-                widget.word.imagePath!.isNotEmpty
+            child: widget.item.imagePath != null &&
+                widget.item.imagePath!.isNotEmpty
                 ? CachedNetworkImage(
-              imageUrl: widget.word.imagePath!,
+              imageUrl: widget.item.imagePath!,
               fit: BoxFit.cover,
               placeholder: (context, url) => Center(
                 child: CircularProgressIndicator(
@@ -261,64 +237,34 @@ class _LessonScreenState extends State<LessonScreen> {
                       widget.moduleColor),
                 ),
               ),
-              errorWidget: (context, url, error) => Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.wifi_off,
-                        size: 48,
-                        color: widget.moduleColor.withOpacity(0.4)),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Sin conexión',
-                      style: AppTextStyles.bodyMedium.copyWith(
-                        color: isDark
-                            ? Colors.white54
-                            : AppColors.textSecondary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Text(
-                        'Conéctate a internet para ver la imagen',
-                        style: AppTextStyles.bodySmall.copyWith(
-                          color: isDark
-                              ? Colors.white38
-                              : AppColors.textSecondary,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              errorWidget: (context, url, error) => _buildNoImage(isDark),
             )
-                : Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.image_outlined,
-                      size: 100,
-                      color: widget.moduleColor.withOpacity(0.5)),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Imagen no disponible',
-                    style: AppTextStyles.bodyLarge.copyWith(
-                      color: isDark
-                          ? Colors.white54
-                          : AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+                : _buildNoImage(isDark),
           ),
         ),
       ),
     );
   }
+
+  Widget _buildNoImage(bool isDark) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.image_outlined,
+              size: 80, color: widget.moduleColor.withOpacity(0.4)),
+          const SizedBox(height: 12),
+          Text(
+            'Imagen no disponible',
+            style: AppTextStyles.bodyMedium.copyWith(
+              color: isDark ? Colors.white38 : AppColors.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPhoneticCard(bool isDark) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -342,13 +288,14 @@ class _LessonScreenState extends State<LessonScreen> {
                     Text(
                       'Pronunciación',
                       style: AppTextStyles.bodySmall.copyWith(
-                        color:
-                        isDark ? Colors.white54 : AppColors.textSecondary,
+                        color: isDark
+                            ? Colors.white54
+                            : AppColors.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      widget.word.phonetic,
+                      widget.item.phonetic,
                       style: AppTextStyles.h3.copyWith(
                         color: widget.moduleColor,
                       ),
@@ -356,60 +303,30 @@ class _LessonScreenState extends State<LessonScreen> {
                   ],
                 ),
               ),
-              _buildMiniAudioButton(),
+              // Mini botón de audio
+              GestureDetector(
+                onTap: _hasAudio ? _playAudio : null,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: _isPlayingAudio
+                        ? widget.moduleColor
+                        : widget.moduleColor.withOpacity(0.15),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    _isPlayingAudio
+                        ? Icons.stop_rounded
+                        : Icons.volume_up_rounded,
+                    color: _isPlayingAudio
+                        ? AppColors.textLight
+                        : widget.moduleColor,
+                    size: 24,
+                  ),
+                ),
+              ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMiniAudioButton() {
-    return GestureDetector(
-      onTap: _hasAudio ? _playAudio : null,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: _isPlayingAudio
-              ? widget.moduleColor
-              : widget.moduleColor.withOpacity(0.15),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(
-          _isPlayingAudio ? Icons.stop_rounded : Icons.volume_up_rounded,
-          color:
-          _isPlayingAudio ? AppColors.textLight : widget.moduleColor,
-          size: 24,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLearnedButton() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: ElevatedButton.icon(
-        onPressed: _toggleLearned,
-        icon: Icon(
-          _isLearned ? Icons.check_circle : Icons.check_circle_outline,
-        ),
-        label: Text(
-            _isLearned ? '¡Palabra aprendida!' : 'Marcar como aprendida'),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: _isLearned
-              ? AppColors.success
-              : widget.moduleColor.withOpacity(0.2),
-          foregroundColor:
-          _isLearned ? AppColors.textLight : widget.moduleColor,
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(
-              color:
-              _isLearned ? AppColors.success : widget.moduleColor,
-              width: 2,
-            ),
           ),
         ),
       ),
@@ -468,46 +385,66 @@ class _LessonScreenState extends State<LessonScreen> {
   }
 
   Widget _buildInfoSection(bool isDark) {
-    final infoText = _hasModel3D
-        ? 'Presiona "Escuchar" para oír la pronunciación en quechua. '
-        'Presiona "Ver en RA" para explorar el modelo 3D e interactuar con realidad aumentada.'
-        : 'Presiona "Escuchar" para oír la pronunciación en quechua.';
-
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Sobre esta palabra',
+            'Sobre este ítem',
             style: AppTextStyles.h3.copyWith(
               color: isDark ? Colors.white : null,
             ),
           ),
           const SizedBox(height: 12),
           _buildInfoItem(
-              icon: Icons.translate,
-              title: 'Quechua',
-              content: widget.word.wordQuechua,
-              isDark: isDark),
+            icon: Icons.translate,
+            title: 'Quechua Chanka',
+            content: widget.item.contentQuechua,
+            isDark: isDark,
+          ),
           const SizedBox(height: 8),
           _buildInfoItem(
-              icon: Icons.language,
-              title: 'Español',
-              content: widget.word.wordSpanish,
-              isDark: isDark),
+            icon: Icons.language,
+            title: 'Español',
+            content: widget.item.contentSpanish,
+            isDark: isDark,
+          ),
           const SizedBox(height: 8),
           _buildInfoItem(
-              icon: Icons.text_fields,
-              title: 'Pronunciación fonética',
-              content: widget.word.phonetic,
-              isDark: isDark),
+            icon: Icons.text_fields,
+            title: 'Pronunciación fonética',
+            content: widget.item.phonetic,
+            isDark: isDark,
+          ),
+          // Ejemplo si existe
+          if (widget.item.exampleQuechua != null &&
+              widget.item.exampleQuechua!.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _buildInfoItem(
+              icon: Icons.format_quote,
+              title: 'Ejemplo',
+              content:
+              '${widget.item.exampleQuechua}\n${widget.item.exampleSpanish ?? ''}',
+              isDark: isDark,
+            ),
+          ],
+          // Nota si existe
+          if (widget.item.note != null && widget.item.note!.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _buildInfoItem(
+              icon: Icons.lightbulb_outline,
+              title: 'Nota',
+              content: widget.item.note!,
+              isDark: isDark,
+            ),
+          ],
           const SizedBox(height: 16),
+          // Info box
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color:
-              widget.moduleColor.withOpacity(isDark ? 0.15 : 0.1),
+              color: widget.moduleColor.withOpacity(isDark ? 0.15 : 0.1),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: widget.moduleColor.withOpacity(0.3),
@@ -521,7 +458,10 @@ class _LessonScreenState extends State<LessonScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    infoText,
+                    _hasModel3D
+                        ? 'Presiona "Escuchar" para oír la pronunciación en quechua. '
+                        'Presiona "Ver en RA" para explorar el modelo 3D con realidad aumentada.'
+                        : 'Presiona "Escuchar" para oír la pronunciación en quechua.',
                     style: AppTextStyles.bodySmall.copyWith(
                       color:
                       isDark ? Colors.white70 : AppColors.textPrimary,
@@ -549,6 +489,7 @@ class _LessonScreenState extends State<LessonScreen> {
         borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, color: widget.moduleColor, size: 20),
           const SizedBox(width: 12),
@@ -576,15 +517,6 @@ class _LessonScreenState extends State<LessonScreen> {
           ),
         ],
       ),
-    );
-  }
-
-  void _showLearnedFeedback() {
-    _showSnackBar(
-      _isLearned
-          ? '¡Palabra marcada como aprendida!'
-          : 'Desmarcada como aprendida',
-      _isLearned ? AppColors.success : AppColors.info,
     );
   }
 

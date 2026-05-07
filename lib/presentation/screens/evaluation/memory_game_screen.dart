@@ -4,19 +4,17 @@ import 'dart:math';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../data/datasources/database_helper.dart';
-import '../../../data/models/word_model.dart';
+import '../../../data/models/item_model.dart';
 import '../../../data/models/module_model.dart';
 import '../../../data/models/evaluation_model.dart';
 
-/// Estados posibles de una carta
 enum _CardState { faceDown, faceUp, matched }
 
-/// Representa una carta del juego de memoria
 class _MemoryCard {
   final int id;
-  final String content;       // Texto a mostrar (Quechua o Español)
-  final bool isQuechua;       // True si es Quechua, false si es Español
-  final int pairId;           // Identifica el par (mismo pairId = par)
+  final String content;
+  final bool isQuechua;
+  final int pairId;
   _CardState state;
 
   _MemoryCard({
@@ -28,10 +26,9 @@ class _MemoryCard {
   });
 }
 
-/// Juego de memoria: encuentra los pares Quechua ↔ Español
+/// MemoryGameScreen v24 — usa getItemsByModule + ItemModel.
 class MemoryGameScreen extends StatefulWidget {
   final ModuleModel module;
-
   const MemoryGameScreen({super.key, required this.module});
 
   @override
@@ -48,7 +45,6 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
   bool _isProcessing = false;
   bool _isLoading = true;
 
-  // Timer para tracking del tiempo
   Timer? _gameTimer;
   int _elapsedSeconds = 0;
   bool _gameStarted = false;
@@ -69,42 +65,42 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
 
   Future<void> _loadGame() async {
     try {
-      final words = await DatabaseHelper.instance.getWordsByModule(widget.module.id!);
+      // v24: usa getItemsByModule en lugar de getWordsByModule
+      final items = await DatabaseHelper.instance.getItemsByModule(widget.module.id!);
 
-      if (words.length < 4) {
-        _showError('El módulo necesita al menos 4 palabras para el juego de memoria');
+      if (items.length < 4) {
+        _showError('El módulo necesita al menos 4 items para el juego de memoria');
         return;
       }
 
-      // Filtrar palabras que NO son demasiado largas (para que quepan en cartas)
-      final suitableWords = words.where((w) =>
-      w.wordQuechua.length <= 14 && w.wordSpanish.length <= 16
+      // Filtrar items con contenido que quepa en las cartas
+      final List<ItemModel> suitable = items.where((i) =>
+      i.contentQuechua.length <= 14 && i.contentSpanish.length <= 16
       ).toList();
 
-      if (suitableWords.length < 4) {
-        _showError('Este módulo no tiene palabras aptas para memoria');
+      if (suitable.length < 4) {
+        _showError('Este módulo no tiene items aptos para memoria');
         return;
       }
 
-      // Seleccionar 4-6 pares según disponibilidad
-      suitableWords.shuffle(Random());
-      final pairCount = min(6, suitableWords.length);
-      final selectedWords = suitableWords.take(pairCount).toList();
+      suitable.shuffle(Random());
+      final int pairCount = min(6, suitable.length);
+      final selected = suitable.take(pairCount).toList();
 
-      // Crear cartas: 1 Quechua + 1 Español por palabra
+      // Crear cartas: 1 Quechua + 1 Español por item
       final cards = <_MemoryCard>[];
       int idCounter = 0;
-      for (var i = 0; i < selectedWords.length; i++) {
-        final word = selectedWords[i];
+      for (var i = 0; i < selected.length; i++) {
+        final item = selected[i];
         cards.add(_MemoryCard(
           id: idCounter++,
-          content: word.wordQuechua,
+          content: item.contentQuechua,
           isQuechua: true,
           pairId: i,
         ));
         cards.add(_MemoryCard(
           id: idCounter++,
-          content: word.wordSpanish,
+          content: item.contentSpanish,
           isQuechua: false,
           pairId: i,
         ));
@@ -138,17 +134,13 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
     if (card.state != _CardState.faceDown) return;
 
     _startTimerIfNeeded();
-
-    setState(() {
-      card.state = _CardState.faceUp;
-    });
+    setState(() => card.state = _CardState.faceUp);
 
     if (_firstSelectedIdx == null) {
       _firstSelectedIdx = idx;
       return;
     }
 
-    // Segunda carta seleccionada
     _secondSelectedIdx = idx;
     setState(() => _moves++);
 
@@ -187,13 +179,10 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
   }
 
   Future<void> _onGameComplete() async {
-    // Calcular eficiencia: ideal sería 2 movimientos por par (uno cada carta)
-    // Si user hizo más, eficiencia baja
-    final perfectMoves = _totalPairs;
-    final efficiency = (perfectMoves / _moves).clamp(0.0, 1.0);
-    final percentage = (efficiency * 100).clamp(0.0, 100.0);
+    final int perfectMoves = _totalPairs;
+    final double efficiency = (perfectMoves / _moves).clamp(0.0, 1.0);
+    final double percentage = (efficiency * 100).clamp(0.0, 100.0);
 
-    // Guardar en evaluations
     final evaluation = EvaluationModel(
       moduleId: widget.module.id!,
       userId: 1,
@@ -222,9 +211,7 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
             Icon(
               isExcellent ? Icons.emoji_events : (isGood ? Icons.thumb_up : Icons.psychology),
               size: 64,
-              color: isExcellent
-                  ? Colors.amber
-                  : (isGood ? AppColors.success : _moduleColor),
+              color: isExcellent ? Colors.amber : (isGood ? AppColors.success : _moduleColor),
             ),
             const SizedBox(height: 12),
             Text(
@@ -237,28 +224,22 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _buildStatRow(Icons.check_circle, 'Pares encontrados', '$_matchedPairs / $_totalPairs'),
+            _statRow(Icons.check_circle, 'Pares encontrados', '$_matchedPairs / $_totalPairs'),
             const SizedBox(height: 8),
-            _buildStatRow(Icons.touch_app, 'Movimientos', '$_moves'),
+            _statRow(Icons.touch_app, 'Movimientos', '$_moves'),
             const SizedBox(height: 8),
-            _buildStatRow(Icons.timer, 'Tiempo', _formatTime(_elapsedSeconds)),
+            _statRow(Icons.timer, 'Tiempo', _formatTime(_elapsedSeconds)),
             const SizedBox(height: 8),
-            _buildStatRow(Icons.percent, 'Eficiencia', '${percentage.toInt()}%'),
+            _statRow(Icons.percent, 'Eficiencia', '${percentage.toInt()}%'),
           ],
         ),
         actions: [
           TextButton(
-            onPressed: () {
-              Navigator.pop(context); // cerrar dialog
-              Navigator.pop(context); // volver a module screen
-            },
+            onPressed: () { Navigator.pop(context); Navigator.pop(context); },
             child: Text('Salir', style: TextStyle(color: AppColors.textSecondary)),
           ),
           ElevatedButton.icon(
-            onPressed: () {
-              Navigator.pop(context); // cerrar dialog
-              _resetGame();
-            },
+            onPressed: () { Navigator.pop(context); _resetGame(); },
             icon: const Icon(Icons.replay),
             label: const Text('Jugar otra vez'),
             style: ElevatedButton.styleFrom(
@@ -271,18 +252,17 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
     );
   }
 
-  Widget _buildStatRow(IconData icon, String label, String value) {
+  Widget _statRow(IconData icon, String label, String value) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Row(
-          children: [
-            Icon(icon, size: 18, color: _moduleColor),
-            const SizedBox(width: 8),
-            Text(label, style: AppTextStyles.bodyMedium),
-          ],
-        ),
-        Text(value, style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.bold)),
+        Row(children: [
+          Icon(icon, size: 18, color: _moduleColor),
+          const SizedBox(width: 8),
+          Text(label, style: AppTextStyles.bodyMedium),
+        ]),
+        Text(value,
+            style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.bold)),
       ],
     );
   }
@@ -305,8 +285,7 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
 
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: AppColors.error),
-    );
+        SnackBar(content: Text(message), backgroundColor: AppColors.error));
     Navigator.pop(context);
   }
 
@@ -326,11 +305,9 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
       appBar: AppBar(
         backgroundColor: _moduleColor,
         foregroundColor: AppColors.textLight,
-        title: Text(
-          'Memoria: ${widget.module.name}',
-          style: AppTextStyles.h3.copyWith(color: AppColors.textLight),
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: Text('Memoria: ${widget.module.name}',
+            style: AppTextStyles.h3.copyWith(color: AppColors.textLight),
+            overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -341,7 +318,7 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
       ),
       body: Column(
         children: [
-          _buildStatsBar(isDark),
+          _buildStatsBar(),
           Expanded(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -353,7 +330,7 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
                   childAspectRatio: 0.75,
                 ),
                 itemCount: _cards.length,
-                itemBuilder: (context, idx) => _buildCard(_cards[idx], idx, isDark),
+                itemBuilder: (_, idx) => _buildCard(_cards[idx], idx, isDark),
               ),
             ),
           ),
@@ -362,46 +339,35 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
     );
   }
 
-  Widget _buildStatsBar(bool isDark) {
+  Widget _buildStatsBar() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       color: _moduleColor,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
-          _buildStatChip(Icons.check_circle, '$_matchedPairs/$_totalPairs', 'Pares'),
-          _buildStatChip(Icons.touch_app, '$_moves', 'Movimientos'),
-          _buildStatChip(Icons.timer, _formatTime(_elapsedSeconds), 'Tiempo'),
+          _chip(Icons.check_circle, '$_matchedPairs/$_totalPairs', 'Pares'),
+          _chip(Icons.touch_app, '$_moves', 'Movimientos'),
+          _chip(Icons.timer, _formatTime(_elapsedSeconds), 'Tiempo'),
         ],
       ),
     );
   }
 
-  Widget _buildStatChip(IconData icon, String value, String label) {
+  Widget _chip(IconData icon, String value, String label) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 16, color: AppColors.textLight),
-            const SizedBox(width: 4),
-            Text(
-              value,
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 16, color: AppColors.textLight),
+          const SizedBox(width: 4),
+          Text(value,
               style: AppTextStyles.bodyMedium.copyWith(
-                color: AppColors.textLight,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-        Text(
-          label,
-          style: AppTextStyles.bodySmall.copyWith(
-            color: AppColors.textLight.withOpacity(0.8),
-            fontSize: 10,
-          ),
-        ),
+                  color: AppColors.textLight, fontWeight: FontWeight.bold)),
+        ]),
+        Text(label,
+            style: AppTextStyles.bodySmall.copyWith(
+                color: AppColors.textLight.withOpacity(0.8), fontSize: 10)),
       ],
     );
   }
@@ -429,23 +395,15 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
             width: isMatched ? 2.5 : 1.5,
           ),
           boxShadow: isFaceDown
-              ? [
-            BoxShadow(
-              color: _moduleColor.withOpacity(0.3),
-              blurRadius: 4,
-              offset: const Offset(0, 2),
-            ),
-          ]
+              ? [BoxShadow(color: _moduleColor.withOpacity(0.3),
+              blurRadius: 4, offset: const Offset(0, 2))]
               : null,
         ),
         padding: const EdgeInsets.all(8),
         child: Center(
           child: isFaceDown
-              ? Icon(
-            Icons.help_outline,
-            size: 32,
-            color: AppColors.textLight.withOpacity(0.7),
-          )
+              ? Icon(Icons.help_outline, size: 32,
+              color: AppColors.textLight.withOpacity(0.7))
               : Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -464,7 +422,9 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
                     color: isMatched
                         ? AppColors.success
                         : (isDark ? Colors.white : AppColors.textPrimary),
-                    fontWeight: card.isQuechua ? FontWeight.bold : FontWeight.normal,
+                    fontWeight: card.isQuechua
+                        ? FontWeight.bold
+                        : FontWeight.normal,
                     fontSize: card.content.length > 10 ? 10 : 12,
                   ),
                   textAlign: TextAlign.center,

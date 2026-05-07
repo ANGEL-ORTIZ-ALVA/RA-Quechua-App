@@ -2,66 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
-import '../../../core/constants/app_routes.dart';
 import '../../../core/utils/streak_helper.dart';
 import '../../../data/datasources/database_helper.dart';
 import '../../../data/models/module_model.dart';
 import '../modules/module_screen.dart';
+import '../profile/profile_screen.dart';
+import '../stats/stats_screen.dart';
 
-const List<String> kAvatarEmojis = [
-  '🦙', '🏔️', '🌞', '🦅', '🌽', '🎵',
-  '🌈', '🪶', '🏺', '⭐', '🔥', '🌺',
-];
-
-// ─── DEFINICIÓN DE NIVELES (v23: Reestructuración pedagógica lingüística) ───
-// Fuente: Municipalidad de Lima — Curso de Quechua en Línea (Básico 1)
-// Básico:     Vocales, Alfabeto, Saludos, Números
-// Intermedio: Colores, Animales, Naturaleza, Familia
-// Avanzado:   Figuras, Gramática, Frases, Oraciones
-class LevelDefinition {
-  final String name;
-  final String nameQuechua;
-  final String description;
-  final IconData icon;
-  final Color color;
-  final List<int> moduleIds;
-
-  const LevelDefinition({
-    required this.name,
-    required this.nameQuechua,
-    required this.description,
-    required this.icon,
-    required this.color,
-    required this.moduleIds,
-  });
-}
-
-final List<LevelDefinition> kLevels = [
-  LevelDefinition(
-    name: 'Básico',
-    nameQuechua: 'Qallariq',
-    description: 'Fonética, alfabeto, saludos y pronombres',
-    icon: Icons.school,
-    color: AppColors.success,
-    moduleIds: [7, 8, 5, 10], // Vocales, Alfabeto, Saludos, Pronombres
-  ),
-  LevelDefinition(
-    name: 'Intermedio',
-    nameQuechua: 'Yachaq',
-    description: 'Números, verbos, gramática y colores',
-    icon: Icons.trending_up,
-    color: AppColors.info,
-    moduleIds: [4, 11, 12, 6], // Números, Verbos, Gramática, Colores
-  ),
-  LevelDefinition(
-    name: 'Avanzado',
-    nameQuechua: "Hamawt'a",
-    description: 'Animales, naturaleza, familia y figuras con AR',
-    icon: Icons.whatshot,
-    color: const Color(0xFF6A1B9A),
-    moduleIds: [1, 2, 3, 9], // Animales, Naturaleza, Familia, Figuras
-  ),
-];
+// ─── NIVELES PEDAGÓGICOS (v26) ───────────────────────────────────
+// Qallariq  (Básico)     : M24 Vocales, M25 Abecedario, M1-M2,
+//                          M4-M6, M11, M20
+// Yachaq    (Intermedio) : M3, M7-M10, M12-M13, M17-M19,
+//                          M21-M22, M26
+// Hamawt'a  (Avanzado)   : M14-M16, M23
+// Desbloqueo progresivo  : Intermedio requiere ≥70% Básico
+//                          Avanzado  requiere ≥70% Intermedio
+// ─────────────────────────────────────────────────────────────────
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -71,721 +27,709 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  int _selectedIndex = 0;
   String _userName = '';
-  List<ModuleModel> _modules = [];
-  bool _isLoading = true;
-  int _totalLearnedWords = 0;
-  int _totalWordsInApp = 0;
-  Map<int, int> _moduleProgress = {};
-  Map<int, int> _moduleTotalWords = {};
-  Map<int, double> _moduleEvalScores = {};
-  int _masteredModulesCount = 0;
+  int _selectedAvatar = 0;
   int _streakDays = 0;
-  bool _streakWasLost = false;
-  int _previousStreak = 0;
-  int _avatarIndex = 0;
+  bool _isBirthday = false;
+  int _totalXP = 0;
 
-  Set<int> _unlockedLevelIndices = {0};
+  static const List<String> kAvatarEmojis = [
+    '🦙', '🏔️', '🌞', '🦅', '🌽', '🎵',
+    '🌈', '🪶', '🏺', '⭐', '🔥', '🌺',
+  ];
 
   @override
   void initState() {
     super.initState();
-    _loadData();
-  }
-
-  Future<void> _loadData() async {
-    await _loadUserData();
-    await _loadModules();
-    await _loadProgress();
-    await _loadStreak();
+    _loadUserData();
   }
 
   Future<void> _loadUserData() async {
     final prefs = await SharedPreferences.getInstance();
+    final streakInfo = await StreakHelper.getStreakInfo();
     setState(() {
-      _userName = prefs.getString('user_name') ?? 'Usuario';
-      _avatarIndex = prefs.getInt('user_avatar') ?? 0;
+      _userName = prefs.getString('user_name') ?? 'Estudiante';
+      _selectedAvatar = prefs.getInt('user_avatar') ?? 0;
+      _streakDays = streakInfo['streak'] as int;
+      _totalXP = prefs.getInt('total_xp') ?? 0;
     });
+    _checkBirthday(prefs);
   }
 
-  Future<void> _loadModules() async {
-    try {
-      final modules = await DatabaseHelper.instance.getAllModules();
-      setState(() => _modules = modules);
-    } catch (e) {
-      print('Error loading modules: $e');
+  void _checkBirthday(SharedPreferences prefs) {
+    final birthday = prefs.getString('user_birthday') ?? '';
+    if (birthday.isEmpty) return;
+    final now = DateTime.now();
+    final parts = birthday.split('-');
+    if (parts.length == 3) {
+      final month = int.tryParse(parts[1]) ?? 0;
+      final day = int.tryParse(parts[2]) ?? 0;
+      if (month == now.month && day == now.day) {
+        setState(() => _isBirthday = true);
+      }
     }
   }
 
-  Future<void> _loadProgress() async {
-    try {
-      int total = 0;
-      int totalWords = 0;
-      Map<int, int> moduleProgressMap = {};
-      Map<int, int> moduleTotalMap = {};
-      Map<int, double> evalScoresMap = {};
-      int mastered = 0;
-
-      for (var module in _modules) {
-        final learned = await DatabaseHelper.instance.getLearnedWordsCount(module.id!);
-        final bestScore = await DatabaseHelper.instance.getBestEvaluationScore(module.id!);
-        final wordCount = await DatabaseHelper.instance.getTotalWordsInModule(module.id!);
-
-        moduleProgressMap[module.id!] = learned;
-        evalScoresMap[module.id!] = bestScore;
-        moduleTotalMap[module.id!] = wordCount;
-        total += learned;
-        totalWords += wordCount;
-
-        // Maestría: ≥50% palabras aprendidas + ≥70% en evaluación
-        final threshold = (wordCount * 0.5).ceil();
-        if (learned >= threshold && bestScore >= 70) {
-          mastered++;
-        }
-      }
-
-      // Calcular niveles desbloqueados
-      final unlocked = <int>{0}; // Básico siempre desbloqueado
-      for (int i = 0; i < kLevels.length - 1; i++) {
-        final levelModuleIds = kLevels[i].moduleIds;
-        final allMastered = levelModuleIds.every((id) {
-          final learned = moduleProgressMap[id] ?? 0;
-          final score = evalScoresMap[id] ?? 0.0;
-          final wordCount = moduleTotalMap[id] ?? 10;
-          final threshold = (wordCount * 0.5).ceil();
-          return learned >= threshold && score >= 70;
-        });
-        if (allMastered) {
-          unlocked.add(i + 1);
-        }
-      }
-
-      setState(() {
-        _totalLearnedWords = total;
-        _totalWordsInApp = totalWords;
-        _moduleProgress = moduleProgressMap;
-        _moduleTotalWords = moduleTotalMap;
-        _moduleEvalScores = evalScoresMap;
-        _masteredModulesCount = mastered;
-        _unlockedLevelIndices = unlocked;
-        _isLoading = false;
-      });
-
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('user_level', _getLevelLabel());
-    } catch (e) {
-      print('Error loading progress: $e');
-      setState(() => _isLoading = false);
-    }
-  }
-
-  Future<void> _loadStreak() async {
-    final info = await StreakHelper.getStreakInfo();
-    setState(() {
-      _streakDays = info['streak'] as int;
-      _streakWasLost = info['wasLost'] as bool;
-      _previousStreak = info['previousStreak'] as int;
-    });
-  }
-
-  Future<void> _refreshProgress() async {
-    await _loadUserData();
-    await _loadProgress();
-    await _loadStreak();
-  }
-
-  // ─── SALUDO DINÁMICO — corregido según material oficial ───
-  // Fuente: Municipalidad de Lima, Básico 1 (Clase 1)
-  // Allin punchaw = Buenos días  (5:00–11:59)
-  // Allin suka    = Buenas tardes (12:00–17:59)  ← corregido de 'Allin chisi'
-  // Allin tuta    = Buenas noches (18:00–4:59)
-  String _getGreeting() {
-    final hour = DateTime.now().hour;
-    if (hour >= 5 && hour < 12) return 'Allin punchaw';
-    if (hour >= 12 && hour < 18) return 'Allin suka';
+  String get _quechuaGreeting {
+    final h = DateTime.now().hour;
+    if (h >= 5 && h < 12) return 'Allin punchaw';
+    if (h >= 12 && h < 19) return 'Allin suka';
     return 'Allin tuta';
   }
 
-  String _getLevelLabel() {
-    if (_masteredModulesCount >= 8) return "Hamawt'a";
-    if (_masteredModulesCount >= 4) return 'Yachaq';
-    return 'Qallariq';
+  String get _spanishGreeting {
+    final h = DateTime.now().hour;
+    if (h >= 5 && h < 12) return 'Buenos días';
+    if (h >= 12 && h < 19) return 'Buenas tardes';
+    return 'Buenas noches';
   }
 
-  String _getLevelSubtitle() {
-    switch (_getLevelLabel()) {
-      case 'Qallariq':
-        return 'Principiante · $_masteredModulesCount/${_modules.length} módulos';
-      case 'Yachaq':
-        return 'Intermedio · $_masteredModulesCount/${_modules.length} módulos';
-      case "Hamawt'a":
-        return 'Avanzado · $_masteredModulesCount/${_modules.length} módulos';
-      default:
-        return '';
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      body: IndexedStack(
+        index: _selectedIndex,
+        children: [
+          _HomeTab(
+            userName: _userName,
+            avatarEmoji: kAvatarEmojis[
+            _selectedAvatar.clamp(0, kAvatarEmojis.length - 1)],
+            streakDays: _streakDays,
+            isBirthday: _isBirthday,
+            totalXP: _totalXP,
+            quechuaGreeting: _quechuaGreeting,
+            spanishGreeting: _spanishGreeting,
+          ),
+          const StatsScreen(),
+          ProfileScreen(onBirthdayChanged: _loadUserData),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _selectedIndex,
+        onDestinationSelected: (i) {
+          setState(() => _selectedIndex = i);
+          if (i == 0) _loadUserData();
+        },
+        destinations: const [
+          NavigationDestination(
+              icon: Icon(Icons.home_outlined),
+              selectedIcon: Icon(Icons.home),
+              label: 'Inicio'),
+          NavigationDestination(
+              icon: Icon(Icons.bar_chart_outlined),
+              selectedIcon: Icon(Icons.bar_chart),
+              label: 'Estadísticas'),
+          NavigationDestination(
+              icon: Icon(Icons.person_outline),
+              selectedIcon: Icon(Icons.person),
+              label: 'Perfil'),
+        ],
+      ),
+    );
+  }
+}
+
+// ================================================================
+// TAB PRINCIPAL — Tres niveles: Básico · Intermedio · Avanzado
+// ================================================================
+class _HomeTab extends StatefulWidget {
+  final String userName;
+  final String avatarEmoji;
+  final int streakDays;
+  final bool isBirthday;
+  final int totalXP;
+  final String quechuaGreeting;
+  final String spanishGreeting;
+
+  const _HomeTab({
+    required this.userName,
+    required this.avatarEmoji,
+    required this.streakDays,
+    required this.isBirthday,
+    required this.totalXP,
+    required this.quechuaGreeting,
+    required this.spanishGreeting,
+  });
+
+  @override
+  State<_HomeTab> createState() => _HomeTabState();
+}
+
+class _HomeTabState extends State<_HomeTab> {
+  List<ModuleModel> _modules = [];
+  bool _isLoading = true;
+  Map<int, double> _moduleProgress = {};
+  int _localXP = 0;
+
+  // Porcentaje de completado por nivel (0-100)
+  double _basicoCompletion = 0;
+  double _intermedioCompletion = 0;
+
+  // Desbloqueo: 70% del nivel anterior
+  bool get _isIntermedioUnlocked => _basicoCompletion >= 70;
+  bool get _isAvanzadoUnlocked => _intermedioCompletion >= 70;
+
+  static const _levelConfig = [
+    {
+      'key': 'basico',
+      'label': 'Básico',
+      'quechua': 'Qallariq',
+      'subtitle': 'El que comienza',
+      'emoji': '🌱',
+      'color': AppColors.levelBasico,
+      'lockedMsg': '',
+    },
+    {
+      'key': 'intermedio',
+      'label': 'Intermedio',
+      'quechua': 'Yachaq',
+      'subtitle': 'El que aprende',
+      'emoji': '📚',
+      'color': AppColors.levelIntermedio,
+      'lockedMsg': 'Completa el 70% del nivel Básico para desbloquear',
+    },
+    {
+      'key': 'avanzado',
+      'label': 'Avanzado',
+      'quechua': "Hamawt'a",
+      'subtitle': 'El sabio',
+      'emoji': '🏆',
+      'color': AppColors.levelAvanzado,
+      'lockedMsg': 'Completa el 70% del nivel Intermedio para desbloquear',
+    },
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadModules();
+  }
+
+  Future<void> _loadModules() async {
+    final modules = await DatabaseHelper.instance.getAllModules();
+    final progressMap = <int, double>{};
+    for (final m in modules) {
+      progressMap[m.id!] = await DatabaseHelper.instance
+          .getModuleCompletionPercentage(1, m.id!);
+    }
+
+    // Calcular completado por nivel
+    double _calcLevelCompletion(String level) {
+      final lvMods = modules.where((m) => m.level == level).toList();
+      if (lvMods.isEmpty) return 0;
+      final total = lvMods.fold<double>(
+          0, (s, m) => s + (progressMap[m.id] ?? 0));
+      return total / lvMods.length;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted) {
+      setState(() {
+        _modules = modules;
+        _moduleProgress = progressMap;
+        _localXP = prefs.getInt('total_xp') ?? 0;
+        _basicoCompletion = _calcLevelCompletion('basico');
+        _intermedioCompletion = _calcLevelCompletion('intermedio');
+        _isLoading = false;
+      });
     }
   }
 
-  bool _isModuleMastered(int moduleId) {
-    final learned = _moduleProgress[moduleId] ?? 0;
-    final score = _moduleEvalScores[moduleId] ?? 0.0;
-    final wordCount = _moduleTotalWords[moduleId] ?? 10;
-    final threshold = (wordCount * 0.5).ceil();
-    return learned >= threshold && score >= 70;
-  }
-
-  bool _isModuleUnlocked(int moduleId) {
-    for (int i = 0; i < kLevels.length; i++) {
-      if (kLevels[i].moduleIds.contains(moduleId)) {
-        if (!_unlockedLevelIndices.contains(i)) return false;
-
-        final moduleIndex = kLevels[i].moduleIds.indexOf(moduleId);
-        if (moduleIndex == 0) return true;
-
-        final previousModuleId = kLevels[i].moduleIds[moduleIndex - 1];
-        return _isModuleMastered(previousModuleId);
-      }
+  Map<String, List<ModuleModel>> get _modulesByLevel {
+    final map = <String, List<ModuleModel>>{};
+    for (final m in _modules) {
+      map.putIfAbsent(m.level, () => []).add(m);
     }
-    return false;
+    // Sort each level by order_index
+    for (final key in map.keys) {
+      map[key]!.sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+    }
+    return map;
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: SafeArea(
-        child: _isLoading
-            ? const Center(child: CircularProgressIndicator())
-            : RefreshIndicator(
-          onRefresh: _refreshProgress,
-          child: SingleChildScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            child: Padding(
-              padding: const EdgeInsets.all(24.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildHeader(isDark),
-                  const SizedBox(height: 24),
-                  _buildStreakCard(isDark),
-                  const SizedBox(height: 16),
-                  _buildProgressCard(isDark),
-                  const SizedBox(height: 32),
-                  ...kLevels.asMap().entries.map((entry) {
-                    final levelIndex = entry.key;
-                    final level = entry.value;
-                    final isUnlocked = _unlockedLevelIndices.contains(levelIndex);
-                    return _buildLevelSection(level, levelIndex, isUnlocked, isDark);
-                  }),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLevelSection(LevelDefinition level, int levelIndex, bool isUnlocked, bool isDark) {
-    int levelLearned = 0;
-    int levelTotal = 0;
-    bool levelCompleted = true;
-
-    for (var id in level.moduleIds) {
-      levelLearned += _moduleProgress[id] ?? 0;
-      levelTotal += _moduleTotalWords[id] ?? 0;
-      if (!_isModuleMastered(id)) levelCompleted = false;
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            color: isUnlocked
-                ? level.color.withOpacity(isDark ? 0.15 : 0.08)
-                : (isDark ? Colors.white.withOpacity(0.03) : Colors.grey.withOpacity(0.05)),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isUnlocked
-                  ? level.color.withOpacity(0.3)
-                  : (isDark ? Colors.white.withOpacity(0.08) : Colors.grey.withOpacity(0.15)),
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: isUnlocked
-                      ? level.color.withOpacity(isDark ? 0.3 : 0.15)
-                      : Colors.grey.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  isUnlocked ? level.icon : Icons.lock,
-                  color: isUnlocked ? level.color : (isDark ? Colors.white24 : Colors.grey),
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          '${level.name} — ${level.nameQuechua}',
-                          style: AppTextStyles.h3.copyWith(
-                            color: isUnlocked
-                                ? (isDark ? Colors.white : AppColors.textPrimary)
-                                : (isDark ? Colors.white24 : Colors.grey),
-                            fontSize: 15,
-                          ),
-                        ),
-                        if (levelCompleted && isUnlocked) ...[
-                          const SizedBox(width: 8),
-                          Icon(Icons.check_circle, color: AppColors.success, size: 18),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      isUnlocked
-                          ? level.description
-                          : 'Completa el nivel anterior para desbloquear',
-                      style: AppTextStyles.bodySmall.copyWith(
-                        color: isUnlocked
-                            ? (isDark ? Colors.white54 : AppColors.textSecondary)
-                            : (isDark ? Colors.white12 : Colors.grey[400]),
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (isUnlocked)
-                Text(
-                  '$levelLearned/$levelTotal',
-                  style: AppTextStyles.bodySmall.copyWith(
-                    color: level.color,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12,
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        ...level.moduleIds.map((moduleId) {
-          final module = _modules.firstWhere(
-                (m) => m.id == moduleId,
-            orElse: () => _modules.first,
-          );
-          final color = AppColors.getModuleColor(module.id ?? 1);
-          final icon = AppColors.getModuleIcon(module.icon);
-          final learnedWords = _moduleProgress[module.id] ?? 0;
-          final totalWords = _moduleTotalWords[module.id] ?? 10;
-          final bestScore = _moduleEvalScores[module.id] ?? 0.0;
-          final isMastered = _isModuleMastered(module.id!);
-          final isCompleted = learnedWords >= totalWords && bestScore >= 70;
-          final progress = totalWords > 0 ? learnedWords / totalWords.toDouble() : 0.0;
-          final moduleUnlocked = _isModuleUnlocked(module.id!);
-
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 12.0),
-            child: _buildModuleCard(
-              module: module,
-              icon: icon,
-              color: color,
-              progress: progress,
-              learnedWords: learnedWords,
-              totalWords: totalWords,
-              bestScore: bestScore,
-              isMastered: isMastered,
-              isCompleted: isCompleted,
-              isLocked: !moduleUnlocked,
-              isDark: isDark,
-              onTap: moduleUnlocked
-                  ? () async {
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => ModuleScreen(module: module)),
-                );
-                _refreshProgress();
-              }
-                  : () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      isUnlocked
-                          ? 'Completa el módulo anterior para desbloquear este'
-                          : 'Completa el nivel ${kLevels[levelIndex - 1].name} para desbloquear',
-                    ),
-                    backgroundColor: const Color(0xFF616161),
-                    behavior: SnackBarBehavior.floating,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    duration: const Duration(seconds: 2),
-                  ),
-                );
-              },
-            ),
-          );
-        }),
-        const SizedBox(height: 20),
-      ],
-    );
-  }
-
-  Widget _buildHeader(bool isDark) {
-    final firstName = _userName.split(' ').first;
-
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '¡${_getGreeting()}, $firstName!',
-                style: AppTextStyles.h2.copyWith(color: isDark ? Colors.white : null),
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  Icon(Icons.star, size: 16, color: AppColors.secondary),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      '${_getLevelLabel()} · ${_getLevelSubtitle()}',
-                      style: AppTextStyles.bodyMedium.copyWith(
-                        color: isDark ? Colors.white70 : AppColors.textSecondary,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 12),
-        CircleAvatar(
-          radius: 28,
-          backgroundColor: AppColors.primary.withOpacity(isDark ? 0.3 : 0.1),
-          child: Text(
-            _avatarIndex < kAvatarEmojis.length ? kAvatarEmojis[_avatarIndex] : kAvatarEmojis[0],
-            style: const TextStyle(fontSize: 28),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStreakCard(bool isDark) {
-    final String emoji;
-    final String title;
-    final String subtitle;
-    final Color accentColor;
-
-    if (_streakWasLost && _previousStreak > 1) {
-      emoji = '💔';
-      title = 'Racha perdida';
-      subtitle = 'Tenías $_previousStreak días. ¡Practica hoy para empezar una nueva!';
-      accentColor = AppColors.warning;
-    } else if (_streakDays == 0) {
-      emoji = '❄️';
-      title = 'Sin racha activa';
-      subtitle = '¡Aprende una palabra o haz una evaluación para comenzar!';
-      accentColor = AppColors.info;
-    } else {
-      emoji = '🔥';
-      title = '$_streakDays ${_streakDays == 1 ? 'día' : 'días'} de racha';
-      subtitle = _streakDays >= 7
-          ? '¡Increíble constancia! Sigue así'
-          : _streakDays >= 3
-          ? '¡Vas muy bien! No pierdas la racha'
-          : '¡Buen inicio! Practica mañana también';
-      accentColor = AppColors.secondary;
-    }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: accentColor.withOpacity(0.3), width: 1),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: accentColor.withOpacity(0.15),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Center(child: Text(emoji, style: const TextStyle(fontSize: 24))),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: AppTextStyles.h3.copyWith(color: isDark ? Colors.white : AppColors.textPrimary, fontSize: 18)),
-                const SizedBox(height: 2),
-                Text(subtitle, style: AppTextStyles.bodySmall.copyWith(color: isDark ? Colors.white54 : AppColors.textSecondary)),
-              ],
-            ),
-          ),
-          if (_streakDays > 0)
-            Text('$_streakDays', style: AppTextStyles.h1.copyWith(color: accentColor, fontSize: 36)),
+    return RefreshIndicator(
+      onRefresh: _loadModules,
+      child: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(child: _buildHeader(isDark)),
+          if (widget.isBirthday)
+            SliverToBoxAdapter(child: _buildBirthdayBanner()),
+          if (_isLoading)
+            const SliverFillRemaining(
+                child: Center(child: CircularProgressIndicator()))
+          else
+            ..._buildLevelSections(isDark),
+          const SliverToBoxAdapter(child: SizedBox(height: 32)),
         ],
       ),
     );
   }
 
-  Widget _buildProgressCard(bool isDark) {
-    final totalWords = _totalWordsInApp;
-    final progressPercentage = totalWords > 0 ? _totalLearnedWords / totalWords : 0.0;
-
-    final progressMessage = _totalLearnedWords == 0
-        ? '¡Comienza tu viaje de aprendizaje!'
-        : _totalLearnedWords < (totalWords * 0.25).round()
-        ? '¡Vas muy bien! Sigue aprendiendo'
-        : _totalLearnedWords < (totalWords * 0.75).round()
-        ? '¡Gran progreso! Ya dominas varias palabras'
-        : _totalLearnedWords < totalWords
-        ? '¡Estás cerca de completar todo!'
-        : '¡Felicidades! Has completado todas las palabras';
-
-    final decoration = isDark
-        ? BoxDecoration(
-      color: const Color(0xFF2A2A2A),
-      borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: AppColors.primary.withOpacity(0.4), width: 1.5),
-    )
-        : BoxDecoration(
-      gradient: LinearGradient(
-        colors: [AppColors.primary, AppColors.primaryDark],
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-      ),
-      borderRadius: BorderRadius.circular(16),
-      boxShadow: [
-        BoxShadow(color: AppColors.primary.withOpacity(0.3), blurRadius: 12, offset: const Offset(0, 4)),
-      ],
-    );
-
-    final titleColor = isDark ? Colors.white : AppColors.textLight;
-    final badgeBg = isDark ? AppColors.primary.withOpacity(0.3) : Colors.white.withOpacity(0.2);
-    final badgeText = isDark ? AppColors.primaryLight : AppColors.textLight;
-    final progressBg = isDark ? Colors.white.withOpacity(0.15) : Colors.white.withOpacity(0.3);
-    final progressFill = isDark ? AppColors.primaryLight : Colors.white;
-    final messageColor = isDark ? Colors.white70 : AppColors.textLight.withOpacity(0.9);
-
+  // ─── HEADER ───
+  Widget _buildHeader(bool isDark) {
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: decoration,
+      padding: const EdgeInsets.fromLTRB(20, 56, 20, 24),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [AppColors.primary, AppColors.primaryDark],
+        ),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Tu Progreso', style: AppTextStyles.h3.copyWith(color: titleColor)),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(20)),
-                child: Text(
-                  '$_totalLearnedWords/$totalWords',
-                  style: AppTextStyles.bodyMedium.copyWith(color: badgeText, fontWeight: FontWeight.bold),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(widget.quechuaGreeting,
+                        style: AppTextStyles.h3
+                            .copyWith(color: AppColors.textLight, fontSize: 16)),
+                    const SizedBox(height: 2),
+                    Text(widget.spanishGreeting,
+                        style: AppTextStyles.bodySmall.copyWith(
+                            color: AppColors.textLight.withOpacity(0.75))),
+                    const SizedBox(height: 12),
+                    Text(widget.userName,
+                        style: AppTextStyles.h2.copyWith(
+                            color: AppColors.textLight, fontSize: 26),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                  ],
                 ),
+              ),
+              Container(
+                width: 62,
+                height: 62,
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.2),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                      color: Colors.white.withOpacity(0.4), width: 2),
+                ),
+                child: Center(
+                    child: Text(widget.avatarEmoji,
+                        style: const TextStyle(fontSize: 32))),
               ),
             ],
           ),
+          const SizedBox(height: 18),
+          Row(children: [
+            _chip(Icons.local_fire_department,
+                '${widget.streakDays} días', AppColors.secondary),
+            const SizedBox(width: 10),
+            _chip(Icons.bolt, '$_localXP XP', Colors.white),
+          ]),
           const SizedBox(height: 16),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: LinearProgressIndicator(
-              value: progressPercentage,
-              backgroundColor: progressBg,
-              valueColor: AlwaysStoppedAnimation<Color>(progressFill),
-              minHeight: 8,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(progressMessage, style: AppTextStyles.bodyMedium.copyWith(color: messageColor)),
+          // Mini barra de progreso general
+          _buildOverallProgress(isDark),
         ],
       ),
     );
   }
 
-  Widget _buildModuleCard({
-    required ModuleModel module,
-    required IconData icon,
-    required Color color,
-    required double progress,
-    required int learnedWords,
-    required int totalWords,
-    required double bestScore,
-    required bool isMastered,
-    required bool isCompleted,
-    required bool isLocked,
-    required bool isDark,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Opacity(
-        opacity: isLocked ? 0.5 : 1.0,
-        child: Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: Theme.of(context).cardColor,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isLocked
-                  ? (isDark ? Colors.white.withOpacity(0.05) : Colors.grey.withOpacity(0.15))
-                  : isCompleted
-                  ? AppColors.success.withOpacity(0.6)
-                  : isMastered
-                  ? AppColors.success.withOpacity(0.3)
-                  : isDark
-                  ? Colors.white.withOpacity(0.08)
-                  : AppColors.progressBackground,
-              width: isCompleted ? 2 : 1,
-            ),
+  Widget _buildOverallProgress(bool isDark) {
+    final totalModules = _modules.length;
+    final completedModules =
+        _moduleProgress.values.where((p) => p >= 100).length;
+    final overallPct =
+    totalModules > 0 ? completedModules / totalModules : 0.0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(children: [
+          Text('Progreso general',
+              style: AppTextStyles.bodySmall
+                  .copyWith(color: Colors.white.withOpacity(0.85))),
+          const Spacer(),
+          Text('$completedModules/$totalModules módulos',
+              style: AppTextStyles.bodySmall
+                  .copyWith(color: Colors.white.withOpacity(0.85))),
+        ]),
+        const SizedBox(height: 6),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: overallPct,
+            backgroundColor: Colors.white.withOpacity(0.2),
+            valueColor:
+            const AlwaysStoppedAnimation<Color>(Colors.white),
+            minHeight: 7,
           ),
-          child: Row(
+        ),
+      ],
+    );
+  }
+
+  Widget _chip(IconData icon, String label, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.15),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: color, size: 15),
+          const SizedBox(width: 4),
+          Text(label,
+              style: AppTextStyles.bodySmall.copyWith(
+                  color: Colors.white, fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBirthdayBanner() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+            colors: [AppColors.secondary, AppColors.secondaryDark]),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(children: [
+        const Text('🎂', style: TextStyle(fontSize: 30)),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Stack(
-                children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: color.withOpacity(isDark ? 0.2 : 0.1),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      isLocked ? Icons.lock : icon,
-                      color: isLocked ? (isDark ? Colors.white24 : Colors.grey) : color,
-                      size: 28,
-                    ),
-                  ),
-                  if (isMastered && !isLocked)
-                    Positioned(
-                      right: -2,
-                      top: -2,
-                      child: Container(
-                        padding: const EdgeInsets.all(2),
-                        decoration: BoxDecoration(
-                          color: isCompleted ? AppColors.secondary : AppColors.success,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Theme.of(context).cardColor, width: 2),
-                        ),
-                        child: Icon(
-                          isCompleted ? Icons.emoji_events : Icons.check,
-                          color: Colors.white,
-                          size: 12,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      module.name,
-                      style: AppTextStyles.h3.copyWith(
-                        color: isLocked ? (isDark ? Colors.white38 : Colors.grey) : (isDark ? Colors.white : null),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      module.nameQuechua,
-                      style: AppTextStyles.bodySmall.copyWith(
-                        color: isLocked ? (isDark ? Colors.white12 : Colors.grey[400]) : color,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (!isLocked) ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Icon(Icons.book_outlined, size: 14,
-                              color: learnedWords >= totalWords
-                                  ? AppColors.success
-                                  : (isDark ? Colors.white54 : AppColors.textSecondary)),
-                          const SizedBox(width: 4),
-                          Text(
-                            '$learnedWords/$totalWords',
-                            style: AppTextStyles.bodySmall.copyWith(
-                              color: learnedWords >= totalWords ? AppColors.success : (isDark ? Colors.white54 : null),
-                              fontSize: 11,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Icon(Icons.quiz_outlined, size: 14,
-                              color: bestScore >= 70
-                                  ? AppColors.success
-                                  : (isDark ? Colors.white54 : AppColors.textSecondary)),
-                          const SizedBox(width: 4),
-                          Text(
-                            bestScore > 0 ? '${bestScore.toInt()}%' : 'Sin evaluar',
-                            style: AppTextStyles.bodySmall.copyWith(
-                              color: bestScore >= 70 ? AppColors.success : (isDark ? Colors.white54 : AppColors.textSecondary),
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          value: progress,
-                          backgroundColor: isDark ? Colors.white.withOpacity(0.1) : AppColors.progressBackground,
-                          valueColor: AlwaysStoppedAnimation<Color>(color),
-                          minHeight: 4,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              Icon(
-                isLocked
-                    ? Icons.lock
-                    : isCompleted
-                    ? Icons.emoji_events
-                    : Icons.arrow_forward_ios,
-                size: 20,
-                color: isLocked
-                    ? (isDark ? Colors.white12 : Colors.grey[400])
-                    : isCompleted
-                    ? AppColors.secondary
-                    : (isDark ? Colors.white38 : AppColors.textSecondary),
-              ),
+              Text('¡Kushiymi kachkani!',
+                  style: AppTextStyles.h3
+                      .copyWith(color: Colors.white, fontSize: 15)),
+              Text('¡Feliz cumpleaños, ${widget.userName}!',
+                  style: AppTextStyles.bodySmall
+                      .copyWith(color: Colors.white.withOpacity(0.9))),
             ],
           ),
         ),
+      ]),
+    );
+  }
+
+  // ─── SECCIONES POR NIVEL ───
+  List<Widget> _buildLevelSections(bool isDark) {
+    final byLevel = _modulesByLevel;
+    return _levelConfig.map((cfg) {
+      final key = cfg['key'] as String;
+      final modules = byLevel[key] ?? [];
+      final isUnlocked = _isLevelUnlocked(key);
+      final levelPct = _levelCompletionFor(key);
+      return SliverToBoxAdapter(
+        child: _buildLevelSection(cfg, modules, isUnlocked, levelPct, isDark),
+      );
+    }).toList();
+  }
+
+  bool _isLevelUnlocked(String level) {
+    if (level == 'basico') return true;
+    if (level == 'intermedio') return _isIntermedioUnlocked;
+    if (level == 'avanzado') return _isAvanzadoUnlocked;
+    return false;
+  }
+
+  double _levelCompletionFor(String level) {
+    if (level == 'basico') return _basicoCompletion;
+    if (level == 'intermedio') return _intermedioCompletion;
+    if (level == 'avanzado') {
+      final mods = _modules.where((m) => m.level == 'avanzado').toList();
+      if (mods.isEmpty) return 0;
+      return mods.fold<double>(0, (s, m) => s + (_moduleProgress[m.id] ?? 0)) /
+          mods.length;
+    }
+    return 0;
+  }
+
+  Widget _buildLevelSection(
+      Map<String, Object> cfg,
+      List<ModuleModel> modules,
+      bool isUnlocked,
+      double levelPct,
+      bool isDark,
+      ) {
+    final color = cfg['color'] as Color;
+    final label = cfg['label'] as String;
+    final quechua = cfg['quechua'] as String;
+    final subtitle = cfg['subtitle'] as String;
+    final emoji = cfg['emoji'] as String;
+    final lockedMsg = cfg['lockedMsg'] as String;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ─ Cabecera del nivel ─
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: isUnlocked
+                  ? color.withOpacity(isDark ? 0.2 : 0.08)
+                  : (isDark
+                  ? Colors.white.withOpacity(0.04)
+                  : Colors.grey.shade100),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: isUnlocked
+                    ? color.withOpacity(0.35)
+                    : Colors.grey.withOpacity(0.2),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Text(emoji, style: const TextStyle(fontSize: 26)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [
+                          Text(label,
+                              style: AppTextStyles.h3.copyWith(
+                                  fontSize: 17,
+                                  color: isUnlocked
+                                      ? (isDark ? Colors.white : color)
+                                      : Colors.grey)),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: isUnlocked
+                                  ? color.withOpacity(isDark ? 0.25 : 0.12)
+                                  : Colors.grey.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(quechua,
+                                style: AppTextStyles.bodySmall.copyWith(
+                                    color: isUnlocked ? color : Colors.grey,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 11)),
+                          ),
+                        ]),
+                        Text(subtitle,
+                            style: AppTextStyles.bodySmall.copyWith(
+                                color: isUnlocked
+                                    ? (isDark ? Colors.white54 : AppColors.textSecondary)
+                                    : Colors.grey.shade400)),
+                      ],
+                    ),
+                  ),
+                  if (!isUnlocked)
+                    Icon(Icons.lock_outline,
+                        color: Colors.grey.shade400, size: 22)
+                  else
+                    Text('${levelPct.toInt()}%',
+                        style: AppTextStyles.bodySmall.copyWith(
+                            color: color, fontWeight: FontWeight.bold)),
+                ]),
+                if (isUnlocked && modules.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: levelPct / 100,
+                      backgroundColor: color.withOpacity(isDark ? 0.15 : 0.12),
+                      valueColor: AlwaysStoppedAnimation<Color>(color),
+                      minHeight: 5,
+                    ),
+                  ),
+                ],
+                if (!isUnlocked && lockedMsg.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Icon(Icons.info_outline,
+                        size: 14, color: Colors.grey.shade400),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(lockedMsg,
+                          style: AppTextStyles.bodySmall.copyWith(
+                              color: Colors.grey.shade400, fontSize: 11)),
+                    ),
+                  ]),
+                ],
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 10),
+
+          // ─ Módulos del nivel ─
+          if (isUnlocked)
+            ...modules.map((m) => _buildModuleCard(m, isDark))
+          else
+          // Mostrar módulos bloqueados (grayed out)
+            ...modules.map((m) => _buildLockedModuleCard(m, isDark)),
+        ],
       ),
+    );
+  }
+
+  // ─── TARJETA DE MÓDULO (desbloqueado) ───
+  Widget _buildModuleCard(ModuleModel module, bool isDark) {
+    final pct = _moduleProgress[module.id] ?? 0.0;
+    final started = pct > 0;
+    final completed = pct >= 100;
+    final mc = AppColors.getModuleColor(module.id ?? 1);
+
+    return GestureDetector(
+      onTap: () async {
+        await Navigator.push(context,
+            MaterialPageRoute(builder: (_) => ModuleScreen(module: module)));
+        _loadModules();
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: completed
+                ? AppColors.success.withOpacity(0.5)
+                : mc.withOpacity(isDark ? 0.2 : 0.15),
+            width: completed ? 2 : 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+                color: mc.withOpacity(0.07),
+                blurRadius: 6,
+                offset: const Offset(0, 2))
+          ],
+        ),
+        child: Row(children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: mc.withOpacity(isDark ? 0.2 : 0.1),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(AppColors.getModuleIcon(module.icon),
+                color: mc, size: 24),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Expanded(
+                    child: Text(module.name,
+                        style: AppTextStyles.bodyLarge.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? Colors.white : null)),
+                  ),
+                  if (completed)
+                    Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: const BoxDecoration(
+                          color: AppColors.success, shape: BoxShape.circle),
+                      child: const Icon(Icons.check,
+                          color: Colors.white, size: 11),
+                    ),
+                ]),
+                const SizedBox(height: 2),
+                Text(module.nameQuechua,
+                    style: AppTextStyles.bodySmall
+                        .copyWith(color: mc, fontWeight: FontWeight.w500)),
+                const SizedBox(height: 7),
+                Row(children: [
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: pct / 100,
+                        backgroundColor:
+                        mc.withOpacity(isDark ? 0.15 : 0.1),
+                        valueColor: AlwaysStoppedAnimation<Color>(mc),
+                        minHeight: 5,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    started ? '${pct.toInt()}%' : 'Nuevo',
+                    style: AppTextStyles.bodySmall.copyWith(
+                        color: started
+                            ? mc
+                            : (isDark
+                            ? Colors.white38
+                            : AppColors.textSecondary),
+                        fontWeight: FontWeight.w600,
+                        fontSize: 11),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Icon(Icons.arrow_forward_ios,
+              size: 13,
+              color: isDark ? Colors.white24 : AppColors.textSecondary),
+        ]),
+      ),
+    );
+  }
+
+  // ─── TARJETA DE MÓDULO BLOQUEADO ───
+  Widget _buildLockedModuleCard(ModuleModel module, bool isDark) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withOpacity(0.03)
+            : Colors.grey.shade100,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+            color: Colors.grey.withOpacity(0.2), width: 1),
+      ),
+      child: Row(children: [
+        Container(
+          width: 46,
+          height: 46,
+          decoration: BoxDecoration(
+            color: Colors.grey.withOpacity(0.1),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(Icons.lock_outline,
+              color: Colors.grey.shade400, size: 22),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(module.name,
+                  style: AppTextStyles.bodyLarge.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey.shade400)),
+              const SizedBox(height: 2),
+              Text(module.nameQuechua,
+                  style: AppTextStyles.bodySmall.copyWith(
+                      color: Colors.grey.shade400,
+                      fontWeight: FontWeight.w500)),
+            ],
+          ),
+        ),
+        Icon(Icons.lock_outline,
+            size: 14, color: Colors.grey.shade400),
+      ]),
     );
   }
 }

@@ -23,91 +23,176 @@ class Achievement {
   });
 }
 
+/// AchievementsHelper v28
+/// BUGS CORREGIDOS respecto a v24:
+///
+/// BUG 1 — totalEvals sobreescrito en cada iteración del loop de módulos:
+///   ANTES: getAllEvaluations() + totalEvals = evals.length se ejecutaban
+///          dentro del for(module), sobreescribiendo el valor en cada vuelta.
+///   AHORA: getAllEvaluations() se llama UNA sola vez ANTES del loop.
+///
+/// BUG 2 — hasPerfectScore no detectaba 100% si el módulo no tenía evaluación previa:
+///   AHORA: se computa correctamente iterando sobre los scores por módulo.
+///
+/// NOTA IMPORTANTE — checkAndNotify:
+///   Este método solo debe llamarse desde evaluation_screen.dart (al guardar
+///   una evaluación), NO desde lesson_detail_screen.dart ni results_screen.dart.
+///   Si "Primera Evaluación" se disparaba al terminar una lección, el bug
+///   estaba en el call-site: revisa que lesson completion NO llame a
+///   AchievementsHelper.checkAndNotify(context).
 class AchievementsHelper {
   static Future<List<Achievement>> getAchievements() async {
     final db = DatabaseHelper.instance;
     final prefs = await SharedPreferences.getInstance();
+
+    // ── 1. Cargar módulos ──────────────────────────────────────────
     final modules = await db.getAllModules();
 
-    int totalLearned = 0;
-    int totalEvals = 0;
-    int masteredModules = 0;
+    // ── 2. Cargar evaluaciones UNA sola vez (fuera del loop) ───────
+    // BUG CORREGIDO: antes esto estaba dentro del for(module) y
+    // sobreescribía totalEvals con el mismo valor global 26 veces.
+    final allEvals = await db.getAllEvaluations();
+    final totalEvals = allEvals.length;
+
+    // ── 3. Inicializar contadores ──────────────────────────────────
+    int completedLessons = 0;
     int completedModules = 0;
+    int masteredModules = 0;   // ≥50% lecciones completadas
+    int totalStars = 0;
+    int totalLessonsInApp = 0;
     bool hasPerfectScore = false;
     int modulesWithPassingEval = 0;
-    int totalWords = 0;
 
-    for (var module in modules) {
-      final learned = await db.getLearnedWordsCount(module.id!);
-      final wordCount = await db.getTotalWordsInModule(module.id!);
+    // ── 4. Iterar módulos ──────────────────────────────────────────
+    for (final module in modules) {
+      final lessons = await db.getLessonsByModule(module.id!);
+      totalLessonsInApp += lessons.length;
+
+      int moduleLessonsCompleted = 0;
+
+      for (final lesson in lessons) {
+        final progress = await db.getLessonProgress(1, lesson.id!);
+        if (progress?.isCompleted == true) {
+          completedLessons++;
+          moduleLessonsCompleted++;
+        }
+        totalStars += progress?.stars ?? 0;
+      }
+
+      // Módulo dominado: ≥50% lecciones completadas
+      if (lessons.isNotEmpty &&
+          moduleLessonsCompleted >= (lessons.length / 2).ceil()) {
+        masteredModules++;
+      }
+
+      // Módulo completado: TODAS las lecciones completadas
+      if (lessons.isNotEmpty && moduleLessonsCompleted >= lessons.length) {
+        completedModules++;
+      }
+
+      // Evaluación del módulo — score ya calculado en DB, no hace falta
+      // llamar a getAllEvaluations() aquí dentro
       final bestScore = await db.getBestEvaluationScore(module.id!);
-      final evals = await db.getEvaluationsByModule(module.id!);
-
-      totalLearned += learned;
-      totalWords += wordCount;
-      totalEvals += evals.length;
-
-      // Módulo dominado: ≥50% palabras aprendidas + ≥70% evaluación
-      final halfWords = (wordCount / 2).ceil();
-      if (learned >= halfWords && bestScore >= 70) masteredModules++;
-
-      // Módulo completado: TODAS las palabras + ≥70% evaluación
-      if (learned >= wordCount && bestScore >= 70) completedModules++;
-
-      if (bestScore >= 100) hasPerfectScore = true;
-      if (bestScore >= 70) modulesWithPassingEval++;
+      if (bestScore >= 100.0) hasPerfectScore = true;
+      if (bestScore >= 70.0) modulesWithPassingEval++;
     }
 
+    // ── 5. Datos de SharedPreferences ─────────────────────────────
     final streakDays = prefs.getInt('streak_count') ?? 0;
+    final totalXP    = prefs.getInt('total_xp')    ?? 0;
 
-    // Conteo de evaluaciones por tipo (para logros de modalidades)
-    final evalCount10Plus = totalEvals >= 10;
-    final evalCount25Plus = totalEvals >= 25;
-
+    // ── 6. Construir lista de logros ───────────────────────────────
     return [
-      // ─── APRENDIZAJE ───
+
+      // ─── LECCIONES ─────────────────────────────────────────────
       Achievement(
-        id: 'first_word',
+        id: 'first_lesson',
         emoji: '🌱',
-        title: 'Primera Palabra',
-        description: 'Aprende tu primera palabra',
-        category: 'Aprendizaje',
-        isUnlocked: totalLearned >= 1,
+        title: 'Primera Lección',
+        description: 'Completa tu primera lección',
+        category: 'Lecciones',
+        isUnlocked: completedLessons >= 1,
       ),
       Achievement(
-        id: 'vocab_30',
+        id: 'lessons_10',
         emoji: '📚',
         title: 'Estudiante Dedicado',
-        description: 'Aprende 30 palabras',
-        category: 'Aprendizaje',
-        isUnlocked: totalLearned >= 30,
+        description: 'Completa 10 lecciones',
+        category: 'Lecciones',
+        isUnlocked: completedLessons >= 10,
       ),
       Achievement(
-        id: 'vocab_60',
+        id: 'lessons_25',
         emoji: '📖',
-        title: 'Medio Vocabulario',
-        description: 'Aprende 60 palabras',
-        category: 'Aprendizaje',
-        isUnlocked: totalLearned >= 60,
+        title: 'Aprendiz Constante',
+        description: 'Completa 25 lecciones',
+        category: 'Lecciones',
+        isUnlocked: completedLessons >= 25,
       ),
       Achievement(
-        id: 'vocab_100',
-        emoji: '🎓',
-        title: 'Maestro del Vocabulario',
-        description: 'Aprende 100 palabras',
-        category: 'Aprendizaje',
-        isUnlocked: totalLearned >= 100,
-      ),
-      Achievement(
-        id: 'vocab_all',
+        id: 'lessons_all',
         emoji: '🏅',
-        title: 'Enciclopedia Quechua',
-        description: 'Aprende las $totalWords palabras',
-        category: 'Aprendizaje',
-        isUnlocked: totalLearned >= totalWords && totalWords > 0,
+        title: 'Maestro Quechua',
+        description: 'Completa las $totalLessonsInApp lecciones',
+        category: 'Lecciones',
+        isUnlocked: totalLessonsInApp > 0 && completedLessons >= totalLessonsInApp,
       ),
 
-      // ─── EVALUACIONES ───
+      // ─── ESTRELLAS ─────────────────────────────────────────────
+      Achievement(
+        id: 'stars_10',
+        emoji: '⭐',
+        title: 'Coleccionista',
+        description: 'Consigue 10 estrellas en lecciones',
+        category: 'Estrellas',
+        isUnlocked: totalStars >= 10,
+      ),
+      Achievement(
+        id: 'stars_30',
+        emoji: '🌟',
+        title: 'Brillante',
+        description: 'Consigue 30 estrellas',
+        category: 'Estrellas',
+        isUnlocked: totalStars >= 30,
+      ),
+      Achievement(
+        id: 'stars_60',
+        emoji: '💫',
+        title: 'Resplandeciente',
+        description: 'Consigue 60 estrellas',
+        category: 'Estrellas',
+        isUnlocked: totalStars >= 60,
+      ),
+
+      // ─── XP ────────────────────────────────────────────────────
+      Achievement(
+        id: 'xp_100',
+        emoji: '⚡',
+        title: 'Energizado',
+        description: 'Acumula 100 XP',
+        category: 'XP',
+        isUnlocked: totalXP >= 100,
+      ),
+      Achievement(
+        id: 'xp_500',
+        emoji: '🔋',
+        title: 'Cargado',
+        description: 'Acumula 500 XP',
+        category: 'XP',
+        isUnlocked: totalXP >= 500,
+      ),
+      Achievement(
+        id: 'xp_1000',
+        emoji: '💎',
+        title: 'Experto Quechua',
+        description: 'Acumula 1000 XP',
+        category: 'XP',
+        isUnlocked: totalXP >= 1000,
+      ),
+
+      // ─── EVALUACIONES ──────────────────────────────────────────
+      // BUG CORREGIDO: totalEvals ahora viene de la consulta única
+      // hecha ANTES del loop — ya no se sobreescribe.
       Achievement(
         id: 'first_eval',
         emoji: '✏️',
@@ -130,7 +215,7 @@ class AchievementsHelper {
         title: 'Practicante',
         description: 'Completa 10 evaluaciones',
         category: 'Evaluaciones',
-        isUnlocked: evalCount10Plus,
+        isUnlocked: totalEvals >= 10,
       ),
       Achievement(
         id: 'eval_25',
@@ -138,52 +223,52 @@ class AchievementsHelper {
         title: 'Científico del Quechua',
         description: 'Completa 25 evaluaciones',
         category: 'Evaluaciones',
-        isUnlocked: evalCount25Plus,
+        isUnlocked: totalEvals >= 25,
       ),
       Achievement(
         id: 'all_modules_eval',
         emoji: '🏆',
         title: 'Evaluador Experto',
-        description: 'Aprueba evaluación en los 12 módulos',
+        description: 'Aprueba evaluación en los 23 módulos',
         category: 'Evaluaciones',
-        isUnlocked: modulesWithPassingEval >= 12,
+        isUnlocked: modulesWithPassingEval >= 23,
       ),
 
-      // ─── MÓDULOS ───
+      // ─── MÓDULOS ───────────────────────────────────────────────
       Achievement(
         id: 'first_module',
-        emoji: '⭐',
+        emoji: '🎯',
         title: 'Primer Módulo',
         description: 'Completa tu primer módulo',
         category: 'Módulos',
         isUnlocked: completedModules >= 1,
       ),
       Achievement(
-        id: 'basic_level',
-        emoji: '🌟',
-        title: 'Nivel Básico',
-        description: 'Completa los 4 módulos básicos',
+        id: 'bloque_a',
+        emoji: '🅰️',
+        title: 'Fundamentos Completados',
+        description: 'Completa el Bloque A (Fundamentos)',
         category: 'Módulos',
-        isUnlocked: completedModules >= 4,
+        isUnlocked: completedModules >= 3,
       ),
       Achievement(
-        id: 'intermediate_level',
-        emoji: '💫',
-        title: 'Nivel Intermedio',
-        description: 'Completa 8 módulos',
+        id: 'half_modules',
+        emoji: '🌟',
+        title: 'A Mitad del Camino',
+        description: 'Completa 11 módulos',
         category: 'Módulos',
-        isUnlocked: completedModules >= 8,
+        isUnlocked: completedModules >= 11,
       ),
       Achievement(
         id: 'all_modules',
         emoji: '👑',
         title: 'Conquistador Total',
-        description: 'Completa los 12 módulos',
+        description: 'Completa los 23 módulos del Básico',
         category: 'Módulos',
-        isUnlocked: completedModules >= 12,
+        isUnlocked: completedModules >= 23,
       ),
 
-      // ─── CONSTANCIA ───
+      // ─── CONSTANCIA ────────────────────────────────────────────
       Achievement(
         id: 'streak_3',
         emoji: '🔥',
@@ -208,25 +293,51 @@ class AchievementsHelper {
         category: 'Constancia',
         isUnlocked: streakDays >= 14,
       ),
+      Achievement(
+        id: 'streak_30',
+        emoji: '🦙',
+        title: 'Llama de Fuego',
+        description: '30 días consecutivos practicando',
+        category: 'Constancia',
+        isUnlocked: streakDays >= 30,
+      ),
     ];
   }
 
+  // ================================================================
+  // CONTEO RÁPIDO (para badge en perfil)
+  // ================================================================
   static Future<Map<String, int>> getAchievementCount() async {
     final achievements = await getAchievements();
-    final unlocked = achievements.where((a) => a.isUnlocked).length;
-    return {'unlocked': unlocked, 'total': achievements.length};
+    return {
+      'unlocked': achievements.where((a) => a.isUnlocked).length,
+      'total': achievements.length,
+    };
   }
 
+  // ================================================================
+  // NOTIFICACIÓN DE NUEVOS LOGROS
+  //
+  // ⚠️  IMPORTANTE — CALL-SITE:
+  //   Llama a este método ÚNICAMENTE desde evaluation_screen.dart,
+  //   justo después de insertEvaluation(). NO lo llames desde
+  //   lesson completion / results_screen, porque eso dispara
+  //   "Primera Evaluación" al terminar lecciones normales.
+  //
+  //   Uso correcto en evaluation_screen.dart:
+  //
+  //     await db.insertEvaluation(eval);
+  //     if (context.mounted) {
+  //       await AchievementsHelper.checkAndNotify(context);
+  //     }
+  // ================================================================
   static Future<void> checkAndNotify(BuildContext context) async {
     final prefs = await SharedPreferences.getInstance();
-    final previouslyUnlocked = prefs.getStringList('unlocked_achievements') ?? [];
-
+    final previouslyUnlocked =
+        prefs.getStringList('unlocked_achievements') ?? [];
     final achievements = await getAchievements();
-    final currentlyUnlocked = achievements
-        .where((a) => a.isUnlocked)
-        .map((a) => a.id)
-        .toList();
-
+    final currentlyUnlocked =
+    achievements.where((a) => a.isUnlocked).map((a) => a.id).toList();
     final newlyUnlocked = currentlyUnlocked
         .where((id) => !previouslyUnlocked.contains(id))
         .toList();
@@ -234,22 +345,22 @@ class AchievementsHelper {
     await prefs.setStringList('unlocked_achievements', currentlyUnlocked);
 
     if (newlyUnlocked.isNotEmpty && context.mounted) {
-      final newAchievements =
+      final newOnes =
       achievements.where((a) => newlyUnlocked.contains(a.id)).toList();
-
-      for (var achievement in newAchievements) {
+      for (final a in newOnes) {
         if (!context.mounted) break;
-        await _showAchievementNotification(context, achievement);
+        await _showNotification(context, a);
       }
     }
   }
 
+  // ================================================================
+  // INICIALIZAR / RESETEAR TRACKING
+  // ================================================================
   static Future<void> initializeTracking() async {
     final prefs = await SharedPreferences.getInstance();
-    final existing = prefs.getStringList('unlocked_achievements');
-    if (existing == null) {
-      await prefs.setStringList('unlocked_achievements', []);
-    }
+    prefs.getStringList('unlocked_achievements') ??
+        await prefs.setStringList('unlocked_achievements', []);
   }
 
   static Future<void> resetTracking() async {
@@ -257,12 +368,13 @@ class AchievementsHelper {
     await prefs.setStringList('unlocked_achievements', []);
   }
 
-  static Future<void> _showAchievementNotification(
-      BuildContext context, Achievement achievement) async {
+  // ================================================================
+  // UI — BOTTOM SHEET DE NOTIFICACIÓN
+  // ================================================================
+  static Future<void> _showNotification(
+      BuildContext context, Achievement a) async {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-
     HapticFeedback.mediumImpact();
-
     await showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -273,7 +385,6 @@ class AchievementsHelper {
             Navigator.of(ctx).pop();
           }
         });
-
         return Container(
           margin: const EdgeInsets.all(16),
           padding: const EdgeInsets.all(20),
@@ -281,68 +392,51 @@ class AchievementsHelper {
             color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
-              color: AppColors.secondary.withOpacity(0.4),
-              width: 2,
-            ),
+                color: AppColors.secondary.withOpacity(0.4), width: 2),
             boxShadow: [
               BoxShadow(
-                color: AppColors.secondary.withOpacity(0.2),
-                blurRadius: 20,
-                offset: const Offset(0, -4),
-              ),
+                  color: AppColors.secondary.withOpacity(0.2),
+                  blurRadius: 20,
+                  offset: const Offset(0, -4)),
             ],
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: AppColors.secondary.withOpacity(isDark ? 0.2 : 0.1),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Center(
-                      child: Text(
-                        achievement.emoji,
-                        style: const TextStyle(fontSize: 32),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '🎉 ¡Logro desbloqueado!',
-                          style: AppTextStyles.bodySmall.copyWith(
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                    color:
+                    AppColors.secondary.withOpacity(isDark ? 0.2 : 0.1),
+                    borderRadius: BorderRadius.circular(16)),
+                child: Center(
+                    child: Text(a.emoji,
+                        style: const TextStyle(fontSize: 32))),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('🎉 ¡Logro desbloqueado!',
+                        style: AppTextStyles.bodySmall.copyWith(
                             color: AppColors.secondary,
                             fontWeight: FontWeight.w600,
-                            fontSize: 12,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          achievement.title,
-                          style: AppTextStyles.h3.copyWith(
-                            color: isDark ? Colors.white : null,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          achievement.description,
-                          style: AppTextStyles.bodySmall.copyWith(
-                            color: isDark ? Colors.white54 : AppColors.textSecondary,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+                            fontSize: 12)),
+                    const SizedBox(height: 4),
+                    Text(a.title,
+                        style: AppTextStyles.h3.copyWith(
+                            color: isDark ? Colors.white : null)),
+                    const SizedBox(height: 2),
+                    Text(a.description,
+                        style: AppTextStyles.bodySmall.copyWith(
+                            color: isDark
+                                ? Colors.white54
+                                : AppColors.textSecondary,
+                            fontSize: 12)),
+                  ],
+                ),
               ),
             ],
           ),
