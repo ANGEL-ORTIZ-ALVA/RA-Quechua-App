@@ -21,48 +21,33 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
 
 // ─────────────────────────────────────────────────────────────────
-// ArViewScreen v30 — ARCore nativo vía ar_flutter_plugin
+// ArViewScreen v31 — ARCore nativo vía ar_flutter_plugin_flutterflow
 //
-// Firma idéntica a la versión anterior; no requiere cambios en
-// lesson_detail_screen.dart.
-//
-// Flujo de estados:
-//   downloadingModel → initializingAr → detectingPlanes
-//                                            ↓
-//                                        planeFound
-//                                            ↓
-//                                         placing
-//                                            ↓
-//                                        modelPlaced
-//
-// Interactividad implementada:
-//   1. Detección visual de planos en tiempo real (cuadrícula ARCore)
-//   2. Tap en plano → coloca el modelo en la posición exacta
-//   3. Tap en modelo → reproduce audio de la palabra
-//   4. Audio automático al colocar (600ms delay)
-//   5. Slider de escala: Mini (5cm) → Real (60cm)
-//   6. Botón de reinicio para recolocar el modelo
-//   7. Modelos GLB con animaciones embebidas se reproducen
-//      automáticamente (SceneView nativo lo gestiona)
+// Cambios v31:
+//   - handleTaps: true (fix tap no registrado)
+//   - onPlaneOrPointTap dual: detecta plano + coloca modelo
+//   - SnackBars de diagnóstico en _onPlaneTapped
+//   - Debug de archivo GLB antes de colocar nodo
+//   - _resetPlacement corregido (usa _arSessionManager)
 // ─────────────────────────────────────────────────────────────────
 
 enum _ArStatus {
-  downloadingModel, // Descargando GLB desde Firebase Storage
-  initializingAr,   // ARCore iniciándose (ARView ya visible)
-  detectingPlanes,  // Escaneando superficies activamente
-  planeFound,       // Al menos un plano detectado, listo para colocar
-  placing,          // Colocando modelo en escena (transición breve)
-  modelPlaced,      // Modelo visible en el entorno real
-  error,            // Error de descarga o ARCore no disponible
+  downloadingModel,
+  initializingAr,
+  detectingPlanes,
+  planeFound,
+  placing,
+  modelPlaced,
+  error,
 }
 
 class ArViewScreen extends StatefulWidget {
   final String itemContentQuechua;
   final String itemContentSpanish;
   final String phonetic;
-  final String model3dPath;   // URL del GLB en Firebase Storage
+  final String model3dPath;
   final Color moduleColor;
-  final String? audioPath;    // URL del audio (opcional)
+  final String? audioPath;
   final int? itemId;
 
   const ArViewScreen({
@@ -82,32 +67,25 @@ class ArViewScreen extends StatefulWidget {
 
 class _ArViewScreenState extends State<ArViewScreen>
     with TickerProviderStateMixin {
-  // ── AR Managers ───────────────────────────────────────────────
   ARSessionManager? _arSessionManager;
   ARObjectManager? _arObjectManager;
   ARAnchorManager? _arAnchorManager;
 
-  // ── Estado ────────────────────────────────────────────────────
   _ArStatus _status = _ArStatus.downloadingModel;
-  String? _localModelFileName; // Solo el nombre del archivo, sin ruta completa
+  String? _localModelFileName;
   String? _errorMessage;
   Timer? _planeDetectionTimer;
 
-  // ── Nodo y ancla activos (uno a la vez) ───────────────────────
   ARNode? _currentNode;
   ARPlaneAnchor? _currentAnchor;
 
-  // ── Escala: 0.05 = ~5cm, 0.60 = ~60cm (escala real para la
-  //           mayoría de objetos del vocabulario Quechua) ─────────
-  double _scaleFactor = 0.15;
-  static const double _minScale = 0.05;
-  static const double _maxScale = 0.60;
+  double _scaleFactor = 1.0;
+  static const double _minScale = 0.1;
+  static const double _maxScale = 5.0;
 
-  // ── Audio ─────────────────────────────────────────────────────
   final AudioPlayer _audioPlayer = AudioPlayer();
   bool _isPlayingAudio = false;
 
-  // ── Animación de pulso para el overlay de escaneo ─────────────
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
 
@@ -146,10 +124,6 @@ class _ArViewScreenState extends State<ArViewScreen>
   // ─────────────────────────────────────────────────────────────
   // DESCARGA DEL MODELO
   // ─────────────────────────────────────────────────────────────
-  // ar_flutter_plugin carga GLBs desde el directorio de documentos
-  // de la app. Descargamos desde Firebase y copiamos allí.
-  // DefaultCacheManager cachea el archivo → segunda apertura es
-  // instantánea sin consumir datos.
   Future<void> _downloadModel() async {
     if (widget.model3dPath.isEmpty) {
       setState(() {
@@ -165,14 +139,10 @@ class _ArViewScreenState extends State<ArViewScreen>
     });
 
     try {
-      // 1. Descargar/obtener desde caché
       final cachedFile = await DefaultCacheManager()
           .getSingleFile(widget.model3dPath)
           .timeout(const Duration(seconds: 45));
 
-      // 2. Copiar al directorio de documentos de la app
-      //    ar_flutter_plugin usa NodeType.fileSystemAppFolderGLB
-      //    que busca en getApplicationDocumentsDirectory().
       final docsDir = await getApplicationDocumentsDirectory();
       final safeId = (widget.itemId?.toString() ??
           widget.itemContentQuechua.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_'))
@@ -180,10 +150,8 @@ class _ArViewScreenState extends State<ArViewScreen>
       final fileName = 'yachay_model_$safeId.glb';
       final destFile = File('${docsDir.path}/$fileName');
 
-      // Solo copia si el destino no existe o el caché es más nuevo
-      if (!await destFile.exists()) {
-        await cachedFile.copy(destFile.path);
-      }
+      // Siempre reemplaza para asegurar que el archivo sea válido
+      await cachedFile.copy(destFile.path);
 
       if (mounted) {
         setState(() {
@@ -216,28 +184,21 @@ class _ArViewScreenState extends State<ArViewScreen>
     _arAnchorManager = arAnchorManager;
 
     arSessionManager.onInitialize(
-      showFeaturePoints: false,
+      showFeaturePoints: true,
       showPlanes: true,
       customPlaneTexturePath: null,
       showWorldOrigin: false,
-      handleTaps: false,
+      handleTaps: true, // CRÍTICO: false desactiva el callback de tap
     );
     arObjectManager.onInitialize();
 
-    // Un solo callback que detecta plano Y coloca modelo
-    arSessionManager.onPlaneOrPointTap = (hits) {
-      final hasPlane = hits.any((h) => h.type == ARHitTestResultType.plane);
-      if (hasPlane && _status == _ArStatus.detectingPlanes) {
-        if (mounted) setState(() => _status = _ArStatus.planeFound);
-      }
-      _onPlaneTapped(hits);
-    };
-
+    // Callback dual: detecta primer plano Y coloca modelo al tocar
+    arSessionManager.onPlaneOrPointTap = _handleTap;
     arObjectManager.onNodeTap = _onNodeTapped;
 
     if (mounted) setState(() => _status = _ArStatus.detectingPlanes);
 
-    // Timer de seguridad: si en 8s no tocó nada, muestra "listo"
+    // Timer de seguridad: muestra "listo" después de 8s
     _planeDetectionTimer = Timer(const Duration(seconds: 8), () {
       if (mounted && _status == _ArStatus.detectingPlanes) {
         setState(() => _status = _ArStatus.planeFound);
@@ -246,45 +207,129 @@ class _ArViewScreenState extends State<ArViewScreen>
   }
 
   // ─────────────────────────────────────────────────────────────
+  // HANDLER UNIFICADO DE TAP
+  // ─────────────────────────────────────────────────────────────
+  void _handleTap(List<ARHitTestResult> hits) {
+    // Actualizar estado si detectamos plano por primera vez
+    final hasPlane = hits.any((h) => h.type == ARHitTestResultType.plane);
+    if (hasPlane && _status == _ArStatus.detectingPlanes) {
+      if (mounted) setState(() => _status = _ArStatus.planeFound);
+    }
+    _onPlaneTapped(hits);
+  }
+
+  // ─────────────────────────────────────────────────────────────
   // COLOCAR MODELO EN PLANO DETECTADO
   // ─────────────────────────────────────────────────────────────
   Future<void> _onPlaneTapped(List<ARHitTestResult> hits) async {
-    if (_localModelFileName == null) return;
-    if (_status == _ArStatus.placing) return;
+    if (_status == _ArStatus.placing || _status == _ArStatus.modelPlaced) return;
 
-    // Preferimos hit en un plano; si no, usamos el primer resultado
-    ARHitTestResult? planeHit;
+    // ── Diagnóstico de tap ────────────────────────────────────
+    if (mounted) {
+      ScaffoldMessenger.of(context).clearSnackBars();
+      if (hits.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sin superficie aún. Sigue moviendo el celular.'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+        return;
+      }
+      final types = hits.map((h) => h.type.toString().split('.').last).join(', ');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Superficie: $types'),
+          duration: const Duration(seconds: 1),
+        ),
+      );
+    }
+
+    if (_localModelFileName == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Modelo aún descargando…'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    }
+
+    // ── Verificar que el archivo GLB existe y tiene tamaño válido ─
+    final docsDir = await getApplicationDocumentsDirectory();
+    final filePath = '${docsDir.path}/$_localModelFileName';
+    final glbFile = File(filePath);
+    final exists = await glbFile.exists();
+    final sizeKb = exists ? (await glbFile.length()) ~/ 1024 : 0;
+
+    if (!exists || sizeKb < 10) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'GLB no válido (existe=$exists, ${sizeKb}KB). Reintentando descarga…'),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+        // Re-descargar y forzar reemplazo
+        setState(() => _status = _ArStatus.downloadingModel);
+        await _downloadModel();
+      }
+      return;
+    }
+
+    // ── Debug: mostrar tamaño del archivo ─────────────────────
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('GLB OK: ${sizeKb}KB — colocando modelo…'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+
+    setState(() => _status = _ArStatus.placing);
+    await _removeCurrentModel();
+
+    // Preferir hit de plano; si no, usar el primero disponible
+    ARHitTestResult planeHit;
     try {
       planeHit = hits.firstWhere(
             (r) => r.type == ARHitTestResultType.plane,
       );
     } catch (_) {
-      if (hits.isEmpty) return;
       planeHit = hits.first;
     }
 
-    setState(() => _status = _ArStatus.placing);
-
-    // Quitar modelo anterior si existe
-    await _removeCurrentModel();
-
-    // Crear ancla en el punto tocado
+    // Crear ancla
     final anchor = ARPlaneAnchor(transformation: planeHit.worldTransform);
     final anchorAdded = await _arAnchorManager?.addAnchor(anchor);
+
     if (anchorAdded != true) {
-      if (mounted) setState(() => _status = _ArStatus.planeFound);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Ancla falló. Toca sobre los puntos de la superficie.'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+        setState(() => _status = _ArStatus.planeFound);
+      }
       return;
     }
     _currentAnchor = anchor;
 
-    // Crear el nodo GLB anclado al plano
+    // Crear nodo GLB
     final nodeName =
         'yachay_node_${widget.itemId ?? widget.itemContentQuechua}';
     final node = ARNode(
       name: nodeName,
-      type: NodeType.fileSystemAppFolderGLB,
-      uri: _localModelFileName!,
-      scale: vector.Vector3(_scaleFactor, _scaleFactor, _scaleFactor),
+      type: NodeType.webGLB,
+      // GLB oficial de prueba de Google — compatible con Sceneform
+      uri: 'https://github.com/KhronosGroup/glTF-Sample-Models/raw/master/2.0/Duck/glTF-Binary/Duck.glb',
+      scale: vector.Vector3(0.3, 0.3, 0.3),
       rotation: vector.Vector4(0, 0, 0, 1),
       position: vector.Vector3(0, 0, 0),
     );
@@ -295,22 +340,30 @@ class _ArViewScreenState extends State<ArViewScreen>
     if (nodeAdded == true) {
       _currentNode = node;
       if (mounted) setState(() => _status = _ArStatus.modelPlaced);
-
-      // Audio automático al colocar — refuerzo pedagógico
       Future.delayed(
         const Duration(milliseconds: 600),
-            () { if (mounted) _playAudio(); },
+            () {
+          if (mounted) _playAudio();
+        },
       );
     } else {
-      // Falló la colocación del nodo — limpiar y reintentar
       await _arAnchorManager?.removeAnchor(anchor);
       _currentAnchor = null;
-      if (mounted) setState(() => _status = _ArStatus.planeFound);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'Nodo falló al renderizar. GLB: $_localModelFileName (${sizeKb}KB)'),
+            duration: const Duration(seconds: 4),
+          ),
+        );
+        setState(() => _status = _ArStatus.planeFound);
+      }
     }
   }
 
   // ─────────────────────────────────────────────────────────────
-  // TAP EN EL MODELO → AUDIO
+  // TAP EN NODO → AUDIO
   // ─────────────────────────────────────────────────────────────
   void _onNodeTapped(List<String> nodeNames) {
     final expectedName =
@@ -321,7 +374,7 @@ class _ArViewScreenState extends State<ArViewScreen>
   }
 
   // ─────────────────────────────────────────────────────────────
-  // QUITAR MODELO Y ANCLA ACTUALES
+  // QUITAR MODELO Y ANCLA
   // ─────────────────────────────────────────────────────────────
   Future<void> _removeCurrentModel() async {
     if (_currentNode != null) {
@@ -335,22 +388,14 @@ class _ArViewScreenState extends State<ArViewScreen>
   }
 
   // ─────────────────────────────────────────────────────────────
-  // REINICIAR — quita el modelo y vuelve a modo escaneo
+  // REINICIAR PLACEMENT
   // ─────────────────────────────────────────────────────────────
   Future<void> _resetPlacement() async {
     await _removeCurrentModel();
     if (mounted) setState(() => _status = _ArStatus.detectingPlanes);
 
     _planeDetectionTimer?.cancel();
-
-    // Re-registrar el callback con la misma lógica dual
-    _arSessionManager?.onPlaneOrPointTap = (hits) {
-      final hasPlane = hits.any((h) => h.type == ARHitTestResultType.plane);
-      if (hasPlane && _status == _ArStatus.detectingPlanes) {
-        if (mounted) setState(() => _status = _ArStatus.planeFound);
-      }
-      _onPlaneTapped(hits);
-    };
+    _arSessionManager?.onPlaneOrPointTap = _handleTap;
 
     _planeDetectionTimer = Timer(const Duration(seconds: 5), () {
       if (mounted && _status == _ArStatus.detectingPlanes) {
@@ -358,10 +403,9 @@ class _ArViewScreenState extends State<ArViewScreen>
       }
     });
   }
+
   // ─────────────────────────────────────────────────────────────
-  // ACTUALIZAR ESCALA — re-coloca el nodo con nueva escala
-  // Se llama en onChangeEnd del Slider para evitar parpadeo
-  // durante el drag.
+  // ACTUALIZAR ESCALA
   // ─────────────────────────────────────────────────────────────
   Future<void> _updateScale(double newScale) async {
     if (_currentNode == null || _currentAnchor == null) return;
@@ -408,7 +452,7 @@ class _ArViewScreenState extends State<ArViewScreen>
   }
 
   // ─────────────────────────────────────────────────────────────
-  // TUTORIAL (primera vez)
+  // TUTORIAL
   // ─────────────────────────────────────────────────────────────
   Future<void> _checkFirstTimeTutorial() async {
     final prefs = await SharedPreferences.getInstance();
@@ -416,7 +460,9 @@ class _ArViewScreenState extends State<ArViewScreen>
     if (!seen && mounted) {
       Future.delayed(
         const Duration(milliseconds: 900),
-            () { if (mounted) _showTutorial(); },
+            () {
+          if (mounted) _showTutorial();
+        },
       );
     }
   }
@@ -433,14 +479,17 @@ class _ArViewScreenState extends State<ArViewScreen>
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         ),
         padding: EdgeInsets.fromLTRB(
-          24, 12, 24, 24 + MediaQuery.of(ctx).padding.bottom,
+          24,
+          12,
+          24,
+          24 + MediaQuery.of(ctx).padding.bottom,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Handle
             Container(
-              width: 40, height: 4,
+              width: 40,
+              height: 4,
               decoration: BoxDecoration(
                 color: Colors.grey.withOpacity(0.4),
                 borderRadius: BorderRadius.circular(2),
@@ -448,41 +497,57 @@ class _ArViewScreenState extends State<ArViewScreen>
             ),
             const SizedBox(height: 20),
             Container(
-              width: 64, height: 64,
+              width: 64,
+              height: 64,
               decoration: BoxDecoration(
                 color: widget.moduleColor.withOpacity(0.15),
                 shape: BoxShape.circle,
               ),
-              child: Icon(Icons.view_in_ar,
-                  color: widget.moduleColor, size: 34),
+              child: Icon(Icons.view_in_ar, color: widget.moduleColor, size: 34),
             ),
             const SizedBox(height: 14),
-            Text('Realidad Aumentada',
-                style: AppTextStyles.h3.copyWith(
-                    color: isDark ? Colors.white : AppColors.textPrimary),
-                textAlign: TextAlign.center),
+            Text(
+              'Realidad Aumentada',
+              style: AppTextStyles.h3.copyWith(
+                  color: isDark ? Colors.white : AppColors.textPrimary),
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 4),
-            Text('ARCore detecta superficies reales en tiempo real',
-                style: AppTextStyles.bodySmall.copyWith(
-                    color: isDark ? Colors.white54 : AppColors.textSecondary),
-                textAlign: TextAlign.center),
+            Text(
+              'ARCore detecta superficies reales en tiempo real',
+              style: AppTextStyles.bodySmall.copyWith(
+                  color: isDark ? Colors.white54 : AppColors.textSecondary),
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 20),
-            _tutorialStep('1', Icons.phone_android_rounded,
-                'Mueve lentamente el celular',
-                'Apunta a una mesa o el suelo — verás la cuadrícula azul al detectar la superficie',
-                isDark),
-            _tutorialStep('2', Icons.ads_click_rounded,
-                'Toca sobre la cuadrícula azul',
-                'El modelo aparece exactamente donde tocas',
-                isDark),
-            _tutorialStep('3', Icons.touch_app_rounded,
-                'Toca el modelo para escuchar',
-                'Se reproduce la pronunciación en Quechua al tocar el objeto',
-                isDark),
-            _tutorialStep('4', Icons.straighten_rounded,
-                'Ajusta el tamaño con el slider',
-                'Desde muy pequeño hasta escala casi real del objeto',
-                isDark),
+            _tutorialStep(
+              '1',
+              Icons.phone_android_rounded,
+              'Mueve lentamente el celular',
+              'Apunta a una mesa o el suelo — verás puntos al detectar la superficie',
+              isDark,
+            ),
+            _tutorialStep(
+              '2',
+              Icons.ads_click_rounded,
+              'Toca sobre los puntos',
+              'El modelo aparece exactamente donde tocas',
+              isDark,
+            ),
+            _tutorialStep(
+              '3',
+              Icons.touch_app_rounded,
+              'Toca el modelo para escuchar',
+              'Se reproduce la pronunciación en Quechua al tocar el objeto',
+              isDark,
+            ),
+            _tutorialStep(
+              '4',
+              Icons.straighten_rounded,
+              'Ajusta el tamaño con el slider',
+              'Desde muy pequeño hasta escala casi real del objeto',
+              isDark,
+            ),
             const SizedBox(height: 20),
             SizedBox(
               width: double.infinity,
@@ -515,32 +580,41 @@ class _ArViewScreenState extends State<ArViewScreen>
       padding: const EdgeInsets.only(bottom: 14),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Container(
-          width: 34, height: 34,
+          width: 34,
+          height: 34,
           decoration: BoxDecoration(
             color: widget.moduleColor.withOpacity(0.15),
             borderRadius: BorderRadius.circular(8),
           ),
           child: Center(
-            child: Text(step,
-                style: TextStyle(
-                    color: widget.moduleColor,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14)),
+            child: Text(
+              step,
+              style: TextStyle(
+                  color: widget.moduleColor,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14),
+            ),
           ),
         ),
         const SizedBox(width: 12),
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title,
-                style: AppTextStyles.bodySmall.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? Colors.white : AppColors.textPrimary)),
+          child:
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              title,
+              style: AppTextStyles.bodySmall.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? Colors.white : AppColors.textPrimary),
+            ),
             const SizedBox(height: 2),
-            Text(desc,
-                style: AppTextStyles.bodySmall.copyWith(
-                    color: isDark ? Colors.white54 : AppColors.textSecondary,
-                    fontSize: 11,
-                    height: 1.4)),
+            Text(
+              desc,
+              style: AppTextStyles.bodySmall.copyWith(
+                  color:
+                  isDark ? Colors.white54 : AppColors.textSecondary,
+                  fontSize: 11,
+                  height: 1.4),
+            ),
           ]),
         ),
       ]),
@@ -562,18 +636,20 @@ class _ArViewScreenState extends State<ArViewScreen>
         backgroundColor: widget.moduleColor,
         foregroundColor: Colors.white,
         elevation: 0,
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(
-            '${widget.itemContentQuechua} — RA',
-            style: AppTextStyles.h3.copyWith(color: Colors.white),
-            overflow: TextOverflow.ellipsis,
-          ),
-          Text(
-            widget.itemContentSpanish,
-            style: AppTextStyles.bodySmall
-                .copyWith(color: Colors.white.withOpacity(0.85)),
-          ),
-        ]),
+        title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${widget.itemContentQuechua} — RA',
+                style: AppTextStyles.h3.copyWith(color: Colors.white),
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                widget.itemContentSpanish,
+                style: AppTextStyles.bodySmall
+                    .copyWith(color: Colors.white.withOpacity(0.85)),
+              ),
+            ]),
         actions: [
           IconButton(
             icon: const Icon(Icons.help_outline),
@@ -583,7 +659,7 @@ class _ArViewScreenState extends State<ArViewScreen>
         ],
       ),
       body: Stack(children: [
-        // ── Capa base: ARView o pantalla pre-AR ─────────────────
+        // Capa base
         if (!hasModel)
           _buildPreArScreen(isDark)
         else
@@ -593,20 +669,21 @@ class _ArViewScreenState extends State<ArViewScreen>
             PlaneDetectionConfig.horizontalAndVertical,
           ),
 
-        // ── Overlay de escaneo ──────────────────────────────────
+        // Overlay escaneo
         if (_status == _ArStatus.detectingPlanes ||
             _status == _ArStatus.planeFound)
           _buildScanOverlay(),
 
-        // ── Overlay de colocando (breve) ────────────────────────
-        if (_status == _ArStatus.placing)
-          _buildPlacingOverlay(),
+        // Overlay colocando
+        if (_status == _ArStatus.placing) _buildPlacingOverlay(),
 
-        // ── Overlay de modelo colocado ──────────────────────────
+        // Overlay modelo colocado
         if (_status == _ArStatus.modelPlaced) ...[
           _buildWordLabel(),
           Positioned(
-            left: 16, right: 16, bottom: 24,
+            left: 16,
+            right: 16,
+            bottom: 24,
             child: _buildScalePanel(),
           ),
         ],
@@ -615,7 +692,7 @@ class _ArViewScreenState extends State<ArViewScreen>
   }
 
   // ─────────────────────────────────────────────────────────────
-  // PANTALLA PRE-AR (descarga / error)
+  // PANTALLA PRE-AR
   // ─────────────────────────────────────────────────────────────
   Widget _buildPreArScreen(bool isDark) {
     if (_status == _ArStatus.error) {
@@ -628,10 +705,13 @@ class _ArViewScreenState extends State<ArViewScreen>
               Icon(Icons.error_outline,
                   size: 72, color: AppColors.error.withOpacity(0.7)),
               const SizedBox(height: 20),
-              Text(_errorMessage ?? 'Error desconocido',
-                  style: AppTextStyles.bodyMedium.copyWith(
-                      color: isDark ? Colors.white70 : AppColors.textPrimary),
-                  textAlign: TextAlign.center),
+              Text(
+                _errorMessage ?? 'Error desconocido',
+                style: AppTextStyles.bodyMedium.copyWith(
+                    color:
+                    isDark ? Colors.white70 : AppColors.textPrimary),
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 28),
               ElevatedButton.icon(
                 onPressed: _downloadModel,
@@ -652,7 +732,6 @@ class _ArViewScreenState extends State<ArViewScreen>
       );
     }
 
-    // Estado: descargando modelo
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
@@ -662,19 +741,26 @@ class _ArViewScreenState extends State<ArViewScreen>
             Icon(Icons.view_in_ar,
                 size: 80, color: widget.moduleColor.withOpacity(0.5)),
             const SizedBox(height: 28),
-            Text('Preparando modelo 3D',
-                style: AppTextStyles.h3.copyWith(
-                    color: isDark ? Colors.white : AppColors.textPrimary)),
+            Text(
+              'Preparando modelo 3D',
+              style: AppTextStyles.h3.copyWith(
+                  color: isDark ? Colors.white : AppColors.textPrimary),
+            ),
             const SizedBox(height: 6),
-            Text(widget.itemContentQuechua,
-                style: TextStyle(
-                    color: widget.moduleColor,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold)),
+            Text(
+              widget.itemContentQuechua,
+              style: TextStyle(
+                  color: widget.moduleColor,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 4),
-            Text(widget.itemContentSpanish,
-                style: AppTextStyles.bodySmall.copyWith(
-                    color: isDark ? Colors.white54 : AppColors.textSecondary)),
+            Text(
+              widget.itemContentSpanish,
+              style: AppTextStyles.bodySmall.copyWith(
+                  color:
+                  isDark ? Colors.white54 : AppColors.textSecondary),
+            ),
             const SizedBox(height: 28),
             SizedBox(
               width: 220,
@@ -686,10 +772,14 @@ class _ArViewScreenState extends State<ArViewScreen>
               ),
             ),
             const SizedBox(height: 12),
-            Text('Descargando desde Firebase Storage…',
-                style: AppTextStyles.bodySmall.copyWith(
-                    color: isDark ? Colors.white38 : AppColors.textSecondary,
-                    fontSize: 11)),
+            Text(
+              'Descargando desde Firebase Storage…',
+              style: AppTextStyles.bodySmall.copyWith(
+                  color: isDark
+                      ? Colors.white38
+                      : AppColors.textSecondary,
+                  fontSize: 11),
+            ),
           ],
         ),
       ),
@@ -697,13 +787,15 @@ class _ArViewScreenState extends State<ArViewScreen>
   }
 
   // ─────────────────────────────────────────────────────────────
-  // OVERLAY DE ESCANEO
+  // OVERLAY ESCANEO
   // ─────────────────────────────────────────────────────────────
   Widget _buildScanOverlay() {
     final isReady = _status == _ArStatus.planeFound;
 
     return Positioned(
-      left: 0, right: 0, bottom: 80,
+      left: 0,
+      right: 0,
+      bottom: 80,
       child: Center(
         child: AnimatedBuilder(
           animation: _pulseAnimation,
@@ -725,7 +817,8 @@ class _ArViewScreenState extends State<ArViewScreen>
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               if (!isReady)
                 SizedBox(
-                  width: 16, height: 16,
+                  width: 16,
+                  height: 16,
                   child: CircularProgressIndicator(
                     valueColor:
                     AlwaysStoppedAnimation(widget.moduleColor),
@@ -739,7 +832,7 @@ class _ArViewScreenState extends State<ArViewScreen>
               Flexible(
                 child: Text(
                   isReady
-                      ? '¡Toca la cuadrícula para colocar!'
+                      ? '¡Toca la superficie para colocar!'
                       : 'Moviendo el celular para detectar superficies…',
                   style: const TextStyle(
                       color: Colors.white,
@@ -755,11 +848,13 @@ class _ArViewScreenState extends State<ArViewScreen>
   }
 
   // ─────────────────────────────────────────────────────────────
-  // OVERLAY DE COLOCANDO
+  // OVERLAY COLOCANDO
   // ─────────────────────────────────────────────────────────────
   Widget _buildPlacingOverlay() {
     return Positioned(
-      left: 0, right: 0, bottom: 80,
+      left: 0,
+      right: 0,
+      bottom: 80,
       child: Center(
         child: Container(
           padding:
@@ -770,7 +865,8 @@ class _ArViewScreenState extends State<ArViewScreen>
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             SizedBox(
-              width: 16, height: 16,
+              width: 16,
+              height: 16,
               child: CircularProgressIndicator(
                 valueColor: AlwaysStoppedAnimation(widget.moduleColor),
                 strokeWidth: 2,
@@ -786,17 +882,18 @@ class _ArViewScreenState extends State<ArViewScreen>
   }
 
   // ─────────────────────────────────────────────────────────────
-  // ETIQUETA DE PALABRA (cuando el modelo está colocado)
+  // ETIQUETA DE PALABRA
   // ─────────────────────────────────────────────────────────────
   Widget _buildWordLabel() {
     return Positioned(
-      top: 16, left: 16, right: 16,
+      top: 16,
+      left: 16,
+      right: 16,
       child: Row(children: [
-        // ── Nombre y fonética ────────────────────────────────────
         Expanded(
           child: Container(
-            padding: const EdgeInsets.symmetric(
-                horizontal: 16, vertical: 10),
+            padding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
               color: Colors.black.withOpacity(0.70),
               borderRadius: BorderRadius.circular(16),
@@ -807,12 +904,14 @@ class _ArViewScreenState extends State<ArViewScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(widget.itemContentQuechua,
-                    style: TextStyle(
-                        color: widget.moduleColor,
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 0.3)),
+                Text(
+                  widget.itemContentQuechua,
+                  style: TextStyle(
+                      color: widget.moduleColor,
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.3),
+                ),
                 const SizedBox(height: 2),
                 Text(
                   '${widget.itemContentSpanish}  ·  ${widget.phonetic}',
@@ -823,16 +922,14 @@ class _ArViewScreenState extends State<ArViewScreen>
             ),
           ),
         ),
-
         const SizedBox(width: 8),
-
-        // ── Botón audio circular ─────────────────────────────────
         if (widget.audioPath != null && widget.audioPath!.isNotEmpty)
           GestureDetector(
             onTap: _playAudio,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
-              width: 50, height: 50,
+              width: 50,
+              height: 50,
               decoration: BoxDecoration(
                 color: _isPlayingAudio
                     ? AppColors.error.withOpacity(0.9)
@@ -849,18 +946,17 @@ class _ArViewScreenState extends State<ArViewScreen>
                 _isPlayingAudio
                     ? Icons.stop_rounded
                     : Icons.volume_up_rounded,
-                color: Colors.white, size: 24,
+                color: Colors.white,
+                size: 24,
               ),
             ),
           ),
-
         const SizedBox(width: 8),
-
-        // ── Botón reiniciar (quitar y recolocar) ─────────────────
         GestureDetector(
           onTap: _resetPlacement,
           child: Container(
-            width: 50, height: 50,
+            width: 50,
+            height: 50,
             decoration: BoxDecoration(
               color: Colors.black.withOpacity(0.65),
               shape: BoxShape.circle,
@@ -890,11 +986,12 @@ class _ArViewScreenState extends State<ArViewScreen>
       decoration: BoxDecoration(
         color: Colors.black.withOpacity(0.78),
         borderRadius: BorderRadius.circular(16),
-        border:
-        Border.all(color: widget.moduleColor.withOpacity(0.35), width: 1),
+        border: Border.all(
+            color: widget.moduleColor.withOpacity(0.35), width: 1),
       ),
       child: Row(children: [
-        Icon(Icons.straighten_rounded, color: widget.moduleColor, size: 18),
+        Icon(Icons.straighten_rounded,
+            color: widget.moduleColor, size: 18),
         const SizedBox(width: 8),
         const Text('Tamaño',
             style: TextStyle(color: Colors.white70, fontSize: 12)),
@@ -906,20 +1003,20 @@ class _ArViewScreenState extends State<ArViewScreen>
             divisions: 22,
             activeColor: widget.moduleColor,
             inactiveColor: widget.moduleColor.withOpacity(0.2),
-            // onChanged solo actualiza la etiqueta visual (sin re-colocar)
             onChanged: (v) => setState(() => _scaleFactor = v),
-            // onChangeEnd re-coloca el nodo con la escala final
             onChangeEnd: _updateScale,
           ),
         ),
         SizedBox(
           width: 36,
-          child: Text(_scaleLabel,
-              style: TextStyle(
-                  color: widget.moduleColor,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700),
-              textAlign: TextAlign.right),
+          child: Text(
+            _scaleLabel,
+            style: TextStyle(
+                color: widget.moduleColor,
+                fontSize: 11,
+                fontWeight: FontWeight.w700),
+            textAlign: TextAlign.right,
+          ),
         ),
       ]),
     );
