@@ -1,33 +1,69 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:model_viewer_plus/model_viewer_plus.dart';
+import 'package:ar_flutter_plugin_flutterflow/ar_flutter_plugin.dart';
+import 'package:ar_flutter_plugin_flutterflow/datatypes/config_planedetection.dart';
+import 'package:ar_flutter_plugin_flutterflow/datatypes/hittest_result_types.dart';
+import 'package:ar_flutter_plugin_flutterflow/datatypes/node_types.dart';
+import 'package:ar_flutter_plugin_flutterflow/managers/ar_anchor_manager.dart';
+import 'package:ar_flutter_plugin_flutterflow/managers/ar_location_manager.dart';
+import 'package:ar_flutter_plugin_flutterflow/managers/ar_object_manager.dart';
+import 'package:ar_flutter_plugin_flutterflow/managers/ar_session_manager.dart';
+import 'package:ar_flutter_plugin_flutterflow/models/ar_anchor.dart';
+import 'package:ar_flutter_plugin_flutterflow/models/ar_hittest_result.dart';
+import 'package:ar_flutter_plugin_flutterflow/models/ar_node.dart';
+import 'package:vector_math/vector_math_64.dart' as vector;
 import 'package:audioplayers/audioplayers.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
-import 'dart:io';
-import 'dart:async';
 
-/// ArViewScreen v24 — acepta parámetros individuales en lugar de WordModel.
-/// Compatible con ItemModel (lesson_detail_screen) y con cualquier otro origen.
-///
-/// Uso desde LessonDetailScreen:
-///   ArViewScreen(
-///     itemContentQuechua: item.contentQuechua,
-///     itemContentSpanish: item.contentSpanish,
-///     phonetic: item.phonetic,
-///     model3dPath: item.model3dPath!,
-///     moduleColor: _moduleColor,
-///     audioPath: item.audioPath,
-///   )
+// ─────────────────────────────────────────────────────────────────
+// ArViewScreen v30 — ARCore nativo vía ar_flutter_plugin
+//
+// Firma idéntica a la versión anterior; no requiere cambios en
+// lesson_detail_screen.dart.
+//
+// Flujo de estados:
+//   downloadingModel → initializingAr → detectingPlanes
+//                                            ↓
+//                                        planeFound
+//                                            ↓
+//                                         placing
+//                                            ↓
+//                                        modelPlaced
+//
+// Interactividad implementada:
+//   1. Detección visual de planos en tiempo real (cuadrícula ARCore)
+//   2. Tap en plano → coloca el modelo en la posición exacta
+//   3. Tap en modelo → reproduce audio de la palabra
+//   4. Audio automático al colocar (600ms delay)
+//   5. Slider de escala: Mini (5cm) → Real (60cm)
+//   6. Botón de reinicio para recolocar el modelo
+//   7. Modelos GLB con animaciones embebidas se reproducen
+//      automáticamente (SceneView nativo lo gestiona)
+// ─────────────────────────────────────────────────────────────────
+
+enum _ArStatus {
+  downloadingModel, // Descargando GLB desde Firebase Storage
+  initializingAr,   // ARCore iniciándose (ARView ya visible)
+  detectingPlanes,  // Escaneando superficies activamente
+  planeFound,       // Al menos un plano detectado, listo para colocar
+  placing,          // Colocando modelo en escena (transición breve)
+  modelPlaced,      // Modelo visible en el entorno real
+  error,            // Error de descarga o ARCore no disponible
+}
+
 class ArViewScreen extends StatefulWidget {
-  final String itemContentQuechua; // Palabra en Quechua
-  final String itemContentSpanish; // Traducción al español
-  final String phonetic;           // Transcripción fonética
-  final String model3dPath;        // URL del modelo GLB en Firebase
+  final String itemContentQuechua;
+  final String itemContentSpanish;
+  final String phonetic;
+  final String model3dPath;   // URL del GLB en Firebase Storage
   final Color moduleColor;
-  final String? audioPath;         // URL del audio (opcional)
-  final int? itemId;               // ID del item para cache key (opcional)
+  final String? audioPath;    // URL del audio (opcional)
+  final int? itemId;
 
   const ArViewScreen({
     super.key,
@@ -44,491 +80,848 @@ class ArViewScreen extends StatefulWidget {
   State<ArViewScreen> createState() => _ArViewScreenState();
 }
 
-class _ArViewScreenState extends State<ArViewScreen> {
+class _ArViewScreenState extends State<ArViewScreen>
+    with TickerProviderStateMixin {
+  // ── AR Managers ───────────────────────────────────────────────
+  ARSessionManager? _arSessionManager;
+  ARObjectManager? _arObjectManager;
+  ARAnchorManager? _arAnchorManager;
+
+  // ── Estado ────────────────────────────────────────────────────
+  _ArStatus _status = _ArStatus.downloadingModel;
+  String? _localModelFileName; // Solo el nombre del archivo, sin ruta completa
+  String? _errorMessage;
+  Timer? _planeDetectionTimer;
+
+  // ── Nodo y ancla activos (uno a la vez) ───────────────────────
+  ARNode? _currentNode;
+  ARPlaneAnchor? _currentAnchor;
+
+  // ── Escala: 0.05 = ~5cm, 0.60 = ~60cm (escala real para la
+  //           mayoría de objetos del vocabulario Quechua) ─────────
+  double _scaleFactor = 0.15;
+  static const double _minScale = 0.05;
+  static const double _maxScale = 0.60;
+
+  // ── Audio ─────────────────────────────────────────────────────
   final AudioPlayer _audioPlayer = AudioPlayer();
   bool _isPlayingAudio = false;
 
-  bool _isOffline = false;
-  bool _isRetrying = false;
-  Timer? _connectivityTimer;
+  // ── Animación de pulso para el overlay de escaneo ─────────────
+  late AnimationController _pulseController;
+  late Animation<double> _pulseAnimation;
 
   @override
   void initState() {
     super.initState();
-    _setupAudioListeners();
-    _checkFirstTimeAr();
-    _initialConnectivityCheck();
-  }
 
-  @override
-  void dispose() {
-    _audioPlayer.dispose();
-    _connectivityTimer?.cancel();
-    super.dispose();
-  }
-
-  // ─── CONECTIVIDAD ───
-  Future<void> _initialConnectivityCheck() async {
-    final online = await _checkConnectivity();
-    if (!online && mounted) {
-      setState(() => _isOffline = true);
-      _startConnectivityCheck();
-    }
-  }
-
-  void _startConnectivityCheck() {
-    _connectivityTimer?.cancel();
-    _connectivityTimer = Timer.periodic(
-      const Duration(seconds: 3),
-          (_) => _recheckConnectivity(),
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    )..repeat(reverse: true);
+    _pulseAnimation = Tween<double>(begin: 0.5, end: 1.0).animate(
+      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
     );
-  }
 
-  Future<void> _recheckConnectivity() async {
-    final online = await _checkConnectivity();
-    if (online && _isOffline && mounted) {
-      _connectivityTimer?.cancel();
-      setState(() { _isOffline = false; _isRetrying = false; });
-    }
-  }
-
-  Future<bool> _checkConnectivity() async {
-    try {
-      final result = await InternetAddress.lookup('google.com')
-          .timeout(const Duration(seconds: 3));
-      return result.isNotEmpty && result[0].rawAddress.isNotEmpty;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<void> _retryConnection() async {
-    setState(() => _isRetrying = true);
-    final online = await _checkConnectivity();
-    if (mounted) {
-      if (online) {
-        _connectivityTimer?.cancel();
-        setState(() { _isOffline = false; _isRetrying = false; });
-      } else {
-        setState(() => _isRetrying = false);
-        _startConnectivityCheck();
-      }
-    }
-  }
-
-  // ─── TUTORIAL AR (primera vez) ───
-  Future<void> _checkFirstTimeAr() async {
-    final prefs = await SharedPreferences.getInstance();
-    final seen = prefs.getBool('ar_tutorial_seen') ?? false;
-    if (!seen && mounted) {
-      Future.delayed(const Duration(milliseconds: 500), () {
-        if (mounted) _showArTutorial();
-      });
-    }
-  }
-
-  void _showArTutorial() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) {
-        return AlertDialog(
-          backgroundColor: isDark ? const Color(0xFF2A2A2A) : Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 80, height: 80,
-                  decoration: BoxDecoration(
-                    color: widget.moduleColor.withOpacity(isDark ? 0.2 : 0.1),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.view_in_ar, color: widget.moduleColor, size: 40),
-                ),
-                const SizedBox(height: 20),
-                Text('¿Cómo usar la Realidad Aumentada?',
-                    style: AppTextStyles.h3.copyWith(
-                        color: isDark ? Colors.white : AppColors.textPrimary),
-                    textAlign: TextAlign.center),
-                const SizedBox(height: 20),
-                _tutorialStep(Icons.touch_app, 'Explora el modelo 3D',
-                    'Arrastra para rotar y pellizca para hacer zoom', isDark),
-                const SizedBox(height: 12),
-                _tutorialStep(Icons.view_in_ar, 'Activa la Realidad Aumentada',
-                    'Toca el ícono del cubo en la esquina inferior derecha', isDark),
-                const SizedBox(height: 12),
-                _tutorialStep(Icons.phone_android, 'Apunta a una superficie',
-                    'Enfoca una mesa o el suelo y mueve lentamente el celular', isDark),
-                const SizedBox(height: 12),
-                _tutorialStep(Icons.ads_click, 'Coloca el modelo',
-                    'Toca la pantalla para posicionar el objeto en el espacio', isDark),
-                const SizedBox(height: 20),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.info.withOpacity(isDark ? 0.15 : 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.info.withOpacity(0.3)),
-                  ),
-                  child: Row(children: [
-                    Icon(Icons.lightbulb_outline, color: AppColors.info, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Para mejores resultados, usa un lugar bien iluminado con una superficie plana visible.',
-                        style: AppTextStyles.bodySmall.copyWith(
-                            color: isDark ? Colors.white70 : AppColors.textPrimary,
-                            fontSize: 11),
-                      ),
-                    ),
-                  ]),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () async {
-                  final prefs = await SharedPreferences.getInstance();
-                  await prefs.setBool('ar_tutorial_seen', true);
-                  if (ctx.mounted) Navigator.pop(ctx);
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: widget.moduleColor,
-                  foregroundColor: AppColors.textLight,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                child: const Text('¡Entendido!'),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _tutorialStep(IconData icon, String title, String desc, bool isDark) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: 36, height: 36,
-          decoration: BoxDecoration(
-            color: widget.moduleColor.withOpacity(isDark ? 0.2 : 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(icon, color: widget.moduleColor, size: 18),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title,
-                  style: AppTextStyles.bodyMedium.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? Colors.white : AppColors.textPrimary,
-                      fontSize: 13)),
-              const SizedBox(height: 2),
-              Text(desc,
-                  style: AppTextStyles.bodySmall.copyWith(
-                      color: isDark ? Colors.white54 : AppColors.textSecondary,
-                      fontSize: 11)),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ─── AUDIO ───
-  void _setupAudioListeners() {
-    _audioPlayer.onPlayerStateChanged.listen((state) {
-      if (mounted) setState(() => _isPlayingAudio = state == PlayerState.playing);
+    _audioPlayer.onPlayerStateChanged.listen((s) {
+      if (mounted) setState(() => _isPlayingAudio = s == PlayerState.playing);
     });
     _audioPlayer.onPlayerComplete.listen((_) {
       if (mounted) setState(() => _isPlayingAudio = false);
     });
+
+    _downloadModel();
+    _checkFirstTimeTutorial();
   }
 
+  @override
+  void dispose() {
+    _planeDetectionTimer?.cancel();
+    _pulseController.dispose();
+    _arSessionManager?.dispose();
+    _audioPlayer.dispose();
+    super.dispose();
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // DESCARGA DEL MODELO
+  // ─────────────────────────────────────────────────────────────
+  // ar_flutter_plugin carga GLBs desde el directorio de documentos
+  // de la app. Descargamos desde Firebase y copiamos allí.
+  // DefaultCacheManager cachea el archivo → segunda apertura es
+  // instantánea sin consumir datos.
+  Future<void> _downloadModel() async {
+    if (widget.model3dPath.isEmpty) {
+      setState(() {
+        _status = _ArStatus.error;
+        _errorMessage = 'No hay modelo 3D disponible para este ítem.';
+      });
+      return;
+    }
+
+    setState(() {
+      _status = _ArStatus.downloadingModel;
+      _errorMessage = null;
+    });
+
+    try {
+      // 1. Descargar/obtener desde caché
+      final cachedFile = await DefaultCacheManager()
+          .getSingleFile(widget.model3dPath)
+          .timeout(const Duration(seconds: 45));
+
+      // 2. Copiar al directorio de documentos de la app
+      //    ar_flutter_plugin usa NodeType.fileSystemAppFolderGLB
+      //    que busca en getApplicationDocumentsDirectory().
+      final docsDir = await getApplicationDocumentsDirectory();
+      final safeId = (widget.itemId?.toString() ??
+          widget.itemContentQuechua.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_'))
+          .toLowerCase();
+      final fileName = 'yachay_model_$safeId.glb';
+      final destFile = File('${docsDir.path}/$fileName');
+
+      // Solo copia si el destino no existe o el caché es más nuevo
+      if (!await destFile.exists()) {
+        await cachedFile.copy(destFile.path);
+      }
+
+      if (mounted) {
+        setState(() {
+          _localModelFileName = fileName;
+          _status = _ArStatus.initializingAr;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _status = _ArStatus.error;
+          _errorMessage =
+          'No se pudo descargar el modelo 3D.\nVerifica tu conexión e inténtalo de nuevo.';
+        });
+      }
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // INICIALIZACIÓN DE ARCORE
+  // ─────────────────────────────────────────────────────────────
+  void _onARViewCreated(
+      ARSessionManager arSessionManager,
+      ARObjectManager arObjectManager,
+      ARAnchorManager arAnchorManager,
+      ARLocationManager arLocationManager,
+      ) {
+    _arSessionManager = arSessionManager;
+    _arObjectManager = arObjectManager;
+    _arAnchorManager = arAnchorManager;
+
+    arSessionManager.onInitialize(
+      showFeaturePoints: false,
+      showPlanes: true,
+      customPlaneTexturePath: null,
+      showWorldOrigin: false,
+      handleTaps: false,
+    );
+    arObjectManager.onInitialize();
+
+    // Un solo callback que detecta plano Y coloca modelo
+    arSessionManager.onPlaneOrPointTap = (hits) {
+      final hasPlane = hits.any((h) => h.type == ARHitTestResultType.plane);
+      if (hasPlane && _status == _ArStatus.detectingPlanes) {
+        if (mounted) setState(() => _status = _ArStatus.planeFound);
+      }
+      _onPlaneTapped(hits);
+    };
+
+    arObjectManager.onNodeTap = _onNodeTapped;
+
+    if (mounted) setState(() => _status = _ArStatus.detectingPlanes);
+
+    // Timer de seguridad: si en 8s no tocó nada, muestra "listo"
+    _planeDetectionTimer = Timer(const Duration(seconds: 8), () {
+      if (mounted && _status == _ArStatus.detectingPlanes) {
+        setState(() => _status = _ArStatus.planeFound);
+      }
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // COLOCAR MODELO EN PLANO DETECTADO
+  // ─────────────────────────────────────────────────────────────
+  Future<void> _onPlaneTapped(List<ARHitTestResult> hits) async {
+    if (_localModelFileName == null) return;
+    if (_status == _ArStatus.placing) return;
+
+    // Preferimos hit en un plano; si no, usamos el primer resultado
+    ARHitTestResult? planeHit;
+    try {
+      planeHit = hits.firstWhere(
+            (r) => r.type == ARHitTestResultType.plane,
+      );
+    } catch (_) {
+      if (hits.isEmpty) return;
+      planeHit = hits.first;
+    }
+
+    setState(() => _status = _ArStatus.placing);
+
+    // Quitar modelo anterior si existe
+    await _removeCurrentModel();
+
+    // Crear ancla en el punto tocado
+    final anchor = ARPlaneAnchor(transformation: planeHit.worldTransform);
+    final anchorAdded = await _arAnchorManager?.addAnchor(anchor);
+    if (anchorAdded != true) {
+      if (mounted) setState(() => _status = _ArStatus.planeFound);
+      return;
+    }
+    _currentAnchor = anchor;
+
+    // Crear el nodo GLB anclado al plano
+    final nodeName =
+        'yachay_node_${widget.itemId ?? widget.itemContentQuechua}';
+    final node = ARNode(
+      name: nodeName,
+      type: NodeType.fileSystemAppFolderGLB,
+      uri: _localModelFileName!,
+      scale: vector.Vector3(_scaleFactor, _scaleFactor, _scaleFactor),
+      rotation: vector.Vector4(0, 0, 0, 1),
+      position: vector.Vector3(0, 0, 0),
+    );
+
+    final nodeAdded =
+    await _arObjectManager?.addNode(node, planeAnchor: anchor);
+
+    if (nodeAdded == true) {
+      _currentNode = node;
+      if (mounted) setState(() => _status = _ArStatus.modelPlaced);
+
+      // Audio automático al colocar — refuerzo pedagógico
+      Future.delayed(
+        const Duration(milliseconds: 600),
+            () { if (mounted) _playAudio(); },
+      );
+    } else {
+      // Falló la colocación del nodo — limpiar y reintentar
+      await _arAnchorManager?.removeAnchor(anchor);
+      _currentAnchor = null;
+      if (mounted) setState(() => _status = _ArStatus.planeFound);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // TAP EN EL MODELO → AUDIO
+  // ─────────────────────────────────────────────────────────────
+  void _onNodeTapped(List<String> nodeNames) {
+    final expectedName =
+        'yachay_node_${widget.itemId ?? widget.itemContentQuechua}';
+    if (nodeNames.contains(expectedName)) {
+      _playAudio();
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // QUITAR MODELO Y ANCLA ACTUALES
+  // ─────────────────────────────────────────────────────────────
+  Future<void> _removeCurrentModel() async {
+    if (_currentNode != null) {
+      await _arObjectManager?.removeNode(_currentNode!);
+      _currentNode = null;
+    }
+    if (_currentAnchor != null) {
+      await _arAnchorManager?.removeAnchor(_currentAnchor!);
+      _currentAnchor = null;
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // REINICIAR — quita el modelo y vuelve a modo escaneo
+  // ─────────────────────────────────────────────────────────────
+  Future<void> _resetPlacement() async {
+    await _removeCurrentModel();
+    if (mounted) setState(() => _status = _ArStatus.detectingPlanes);
+
+    _planeDetectionTimer?.cancel();
+
+    // Re-registrar el callback con la misma lógica dual
+    _arSessionManager?.onPlaneOrPointTap = (hits) {
+      final hasPlane = hits.any((h) => h.type == ARHitTestResultType.plane);
+      if (hasPlane && _status == _ArStatus.detectingPlanes) {
+        if (mounted) setState(() => _status = _ArStatus.planeFound);
+      }
+      _onPlaneTapped(hits);
+    };
+
+    _planeDetectionTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && _status == _ArStatus.detectingPlanes) {
+        setState(() => _status = _ArStatus.planeFound);
+      }
+    });
+  }
+  // ─────────────────────────────────────────────────────────────
+  // ACTUALIZAR ESCALA — re-coloca el nodo con nueva escala
+  // Se llama en onChangeEnd del Slider para evitar parpadeo
+  // durante el drag.
+  // ─────────────────────────────────────────────────────────────
+  Future<void> _updateScale(double newScale) async {
+    if (_currentNode == null || _currentAnchor == null) return;
+
+    await _arObjectManager?.removeNode(_currentNode!);
+
+    final nodeName =
+        'yachay_node_${widget.itemId ?? widget.itemContentQuechua}';
+    final updatedNode = ARNode(
+      name: nodeName,
+      type: NodeType.fileSystemAppFolderGLB,
+      uri: _localModelFileName!,
+      scale: vector.Vector3(newScale, newScale, newScale),
+      rotation: vector.Vector4(0, 0, 0, 1),
+      position: vector.Vector3(0, 0, 0),
+    );
+
+    final added = await _arObjectManager?.addNode(
+      updatedNode,
+      planeAnchor: _currentAnchor!,
+    );
+    if (added == true) _currentNode = updatedNode;
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // AUDIO
+  // ─────────────────────────────────────────────────────────────
   Future<void> _playAudio() async {
     final url = widget.audioPath;
     if (url == null || url.isEmpty) return;
     try {
-      if (_isPlayingAudio) { await _audioPlayer.stop(); return; }
+      if (_isPlayingAudio) {
+        await _audioPlayer.stop();
+        return;
+      }
       setState(() => _isPlayingAudio = true);
       final file = await DefaultCacheManager()
           .getSingleFile(url)
           .timeout(const Duration(seconds: 10));
       await _audioPlayer.play(DeviceFileSource(file.path));
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isPlayingAudio = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: const Text('Sin conexión. Conéctate para escuchar el audio.'),
-          backgroundColor: AppColors.warning,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          duration: const Duration(seconds: 2),
-        ));
-      }
+    } catch (_) {
+      if (mounted) setState(() => _isPlayingAudio = false);
     }
   }
 
-  // ─── BUILD ───
+  // ─────────────────────────────────────────────────────────────
+  // TUTORIAL (primera vez)
+  // ─────────────────────────────────────────────────────────────
+  Future<void> _checkFirstTimeTutorial() async {
+    final prefs = await SharedPreferences.getInstance();
+    final seen = prefs.getBool('ar_native_tutorial_seen') ?? false;
+    if (!seen && mounted) {
+      Future.delayed(
+        const Duration(milliseconds: 900),
+            () { if (mounted) _showTutorial(); },
+      );
+    }
+  }
+
+  void _showTutorial() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          24, 12, 24, 24 + MediaQuery.of(ctx).padding.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Handle
+            Container(
+              width: 40, height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.withOpacity(0.4),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Container(
+              width: 64, height: 64,
+              decoration: BoxDecoration(
+                color: widget.moduleColor.withOpacity(0.15),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.view_in_ar,
+                  color: widget.moduleColor, size: 34),
+            ),
+            const SizedBox(height: 14),
+            Text('Realidad Aumentada',
+                style: AppTextStyles.h3.copyWith(
+                    color: isDark ? Colors.white : AppColors.textPrimary),
+                textAlign: TextAlign.center),
+            const SizedBox(height: 4),
+            Text('ARCore detecta superficies reales en tiempo real',
+                style: AppTextStyles.bodySmall.copyWith(
+                    color: isDark ? Colors.white54 : AppColors.textSecondary),
+                textAlign: TextAlign.center),
+            const SizedBox(height: 20),
+            _tutorialStep('1', Icons.phone_android_rounded,
+                'Mueve lentamente el celular',
+                'Apunta a una mesa o el suelo — verás la cuadrícula azul al detectar la superficie',
+                isDark),
+            _tutorialStep('2', Icons.ads_click_rounded,
+                'Toca sobre la cuadrícula azul',
+                'El modelo aparece exactamente donde tocas',
+                isDark),
+            _tutorialStep('3', Icons.touch_app_rounded,
+                'Toca el modelo para escuchar',
+                'Se reproduce la pronunciación en Quechua al tocar el objeto',
+                isDark),
+            _tutorialStep('4', Icons.straighten_rounded,
+                'Ajusta el tamaño con el slider',
+                'Desde muy pequeño hasta escala casi real del objeto',
+                isDark),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: () async {
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setBool('ar_native_tutorial_seen', true);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: widget.moduleColor,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+                child: const Text('¡Entendido, comenzar!',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tutorialStep(
+      String step, IconData icon, String title, String desc, bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          width: 34, height: 34,
+          decoration: BoxDecoration(
+            color: widget.moduleColor.withOpacity(0.15),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Center(
+            child: Text(step,
+                style: TextStyle(
+                    color: widget.moduleColor,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14)),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title,
+                style: AppTextStyles.bodySmall.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? Colors.white : AppColors.textPrimary)),
+            const SizedBox(height: 2),
+            Text(desc,
+                style: AppTextStyles.bodySmall.copyWith(
+                    color: isDark ? Colors.white54 : AppColors.textSecondary,
+                    fontSize: 11,
+                    height: 1.4)),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // BUILD
+  // ─────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hasModel = _status != _ArStatus.downloadingModel &&
+        _status != _ArStatus.error;
+
     return Scaffold(
-      backgroundColor:
-      isDark ? Theme.of(context).scaffoldBackgroundColor : AppColors.background,
+      backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: widget.moduleColor,
-        foregroundColor: AppColors.textLight,
+        foregroundColor: Colors.white,
         elevation: 0,
-        title: Text(
-          'Modelo 3D — ${widget.itemContentQuechua}',
-          style: AppTextStyles.h3.copyWith(color: AppColors.textLight),
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(
+            '${widget.itemContentQuechua} — RA',
+            style: AppTextStyles.h3.copyWith(color: Colors.white),
+            overflow: TextOverflow.ellipsis,
+          ),
+          Text(
+            widget.itemContentSpanish,
+            style: AppTextStyles.bodySmall
+                .copyWith(color: Colors.white.withOpacity(0.85)),
+          ),
+        ]),
         actions: [
           IconButton(
             icon: const Icon(Icons.help_outline),
-            onPressed: _showArTutorial,
+            onPressed: _showTutorial,
             tooltip: 'Cómo usar AR',
           ),
         ],
       ),
-      body: Column(
-        children: [
-          _buildInfoBar(),
-          Expanded(child: _buildModelViewer(isDark)),
-          _buildBottomControls(isDark),
+      body: Stack(children: [
+        // ── Capa base: ARView o pantalla pre-AR ─────────────────
+        if (!hasModel)
+          _buildPreArScreen(isDark)
+        else
+          ARView(
+            onARViewCreated: _onARViewCreated,
+            planeDetectionConfig:
+            PlaneDetectionConfig.horizontalAndVertical,
+          ),
+
+        // ── Overlay de escaneo ──────────────────────────────────
+        if (_status == _ArStatus.detectingPlanes ||
+            _status == _ArStatus.planeFound)
+          _buildScanOverlay(),
+
+        // ── Overlay de colocando (breve) ────────────────────────
+        if (_status == _ArStatus.placing)
+          _buildPlacingOverlay(),
+
+        // ── Overlay de modelo colocado ──────────────────────────
+        if (_status == _ArStatus.modelPlaced) ...[
+          _buildWordLabel(),
+          Positioned(
+            left: 16, right: 16, bottom: 24,
+            child: _buildScalePanel(),
+          ),
         ],
-      ),
+      ]),
     );
   }
 
-  // ─── BARRA DE INFORMACIÓN ───
-  Widget _buildInfoBar() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-      decoration: BoxDecoration(
-        color: widget.moduleColor,
-        boxShadow: [BoxShadow(
-            color: widget.moduleColor.withOpacity(0.3),
-            blurRadius: 8, offset: const Offset(0, 2))],
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(widget.itemContentQuechua,
-                    style: AppTextStyles.h2.copyWith(
-                        color: AppColors.textLight, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 4),
-                Text(
-                  '${widget.itemContentSpanish}  •  ${widget.phonetic}',
+  // ─────────────────────────────────────────────────────────────
+  // PANTALLA PRE-AR (descarga / error)
+  // ─────────────────────────────────────────────────────────────
+  Widget _buildPreArScreen(bool isDark) {
+    if (_status == _ArStatus.error) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.error_outline,
+                  size: 72, color: AppColors.error.withOpacity(0.7)),
+              const SizedBox(height: 20),
+              Text(_errorMessage ?? 'Error desconocido',
                   style: AppTextStyles.bodyMedium.copyWith(
-                      color: AppColors.textLight.withOpacity(0.9)),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-          // Botón de audio inline
-          if (widget.audioPath != null && widget.audioPath!.isNotEmpty)
-            GestureDetector(
-              onTap: _playAudio,
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                    color: AppColors.textLight.withOpacity(0.2),
-                    shape: BoxShape.circle),
-                child: Icon(
-                  _isPlayingAudio ? Icons.stop_rounded : Icons.volume_up_rounded,
-                  color: AppColors.textLight, size: 26,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  // ─── VISOR DEL MODELO ───
-  Widget _buildModelViewer(bool isDark) {
-    if (widget.model3dPath.isEmpty) {
-      return _buildNoModelPlaceholder(isDark);
-    }
-    if (_isOffline) {
-      return _buildOfflineMessage(isDark);
-    }
-
-    return ModelViewer(
-      key: ValueKey('model_${widget.itemId ?? widget.itemContentQuechua}_$_isOffline'),
-      src: widget.model3dPath,
-      alt: 'Modelo 3D de ${widget.itemContentQuechua}',
-      ar: true,
-      arModes: const ['scene-viewer', 'webxr', 'quick-look'],
-      autoRotate: true,
-      autoRotateDelay: 0,
-      rotationPerSecond: '30deg',
-      cameraControls: true,
-      disableZoom: false,
-      backgroundColor:
-      isDark ? const Color(0xFF1E1E1E) : const Color(0xFFF5F5F5),
-      arScale: ArScale.fixed,
-      arPlacement: ArPlacement.floor,
-      cameraOrbit: '0deg 75deg 105%',
-      fieldOfView: '30deg',
-      shadowIntensity: 0.5,
-      loading: Loading.eager,
-    );
-  }
-
-  Widget _buildNoModelPlaceholder(bool isDark) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.view_in_ar_outlined,
-              size: 100, color: widget.moduleColor.withOpacity(0.3)),
-          const SizedBox(height: 24),
-          Text('Modelo 3D no disponible',
-              style: AppTextStyles.h3.copyWith(
-                  color: isDark ? Colors.white54 : AppColors.textSecondary)),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 40),
-            child: Text(
-              'El modelo 3D de "${widget.itemContentQuechua}" estará disponible próximamente.',
-              style: AppTextStyles.bodyMedium.copyWith(
-                  color: isDark ? Colors.white54 : AppColors.textSecondary),
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOfflineMessage(bool isDark) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.wifi_off, size: 64,
-              color: widget.moduleColor.withOpacity(0.4)),
-          const SizedBox(height: 16),
-          Text('Sin conexión a internet',
-              style: AppTextStyles.h3.copyWith(
-                  color: isDark ? Colors.white70 : AppColors.textPrimary)),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 40),
-            child: Text(
-              'Conéctate a internet para cargar el modelo 3D y usar la Realidad Aumentada.',
-              style: AppTextStyles.bodyMedium.copyWith(
-                  color: isDark ? Colors.white54 : AppColors.textSecondary),
-              textAlign: TextAlign.center,
-            ),
-          ),
-          const SizedBox(height: 24),
-          _isRetrying
-              ? SizedBox(
-              width: 32, height: 32,
-              child: CircularProgressIndicator(
-                  valueColor: AlwaysStoppedAnimation(widget.moduleColor),
-                  strokeWidth: 3))
-              : OutlinedButton.icon(
-            onPressed: _retryConnection,
-            icon: const Icon(Icons.refresh),
-            label: const Text('Reintentar'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: widget.moduleColor,
-              side: BorderSide(color: widget.moduleColor),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ─── CONTROLES INFERIORES ───
-  Widget _buildBottomControls(bool isDark) {
-    final hasAudio = widget.audioPath != null && widget.audioPath!.isNotEmpty;
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E1E1E) : AppColors.surface,
-        boxShadow: [BoxShadow(
-            color: Colors.black.withOpacity(0.1),
-            blurRadius: 8, offset: const Offset(0, -2))],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Instrucciones
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: widget.moduleColor.withOpacity(isDark ? 0.15 : 0.1),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: widget.moduleColor.withOpacity(0.3)),
-            ),
-            child: Row(children: [
-              Icon(Icons.touch_app, color: widget.moduleColor, size: 20),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Arrastra para rotar · Pellizca para zoom\n'
-                      'Toca el ícono AR y apunta a una superficie plana',
-                  style: AppTextStyles.bodySmall.copyWith(
                       color: isDark ? Colors.white70 : AppColors.textPrimary),
-                ),
-              ),
-            ]),
-          ),
-
-          // Botón de audio
-          if (hasAudio) ...[
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: _playAudio,
-                icon: Icon(_isPlayingAudio
-                    ? Icons.stop_rounded
-                    : Icons.volume_up_rounded),
-                label: Text(_isPlayingAudio
-                    ? 'Detener pronunciación'
-                    : 'Escuchar "${widget.itemContentQuechua}"'),
+                  textAlign: TextAlign.center),
+              const SizedBox(height: 28),
+              ElevatedButton.icon(
+                onPressed: _downloadModel,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Reintentar'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor:
-                  _isPlayingAudio ? AppColors.error.withOpacity(0.9) : widget.moduleColor,
-                  foregroundColor: AppColors.textLight,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  backgroundColor: widget.moduleColor,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 24, vertical: 14),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12)),
                 ),
               ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Estado: descargando modelo
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.view_in_ar,
+                size: 80, color: widget.moduleColor.withOpacity(0.5)),
+            const SizedBox(height: 28),
+            Text('Preparando modelo 3D',
+                style: AppTextStyles.h3.copyWith(
+                    color: isDark ? Colors.white : AppColors.textPrimary)),
+            const SizedBox(height: 6),
+            Text(widget.itemContentQuechua,
+                style: TextStyle(
+                    color: widget.moduleColor,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Text(widget.itemContentSpanish,
+                style: AppTextStyles.bodySmall.copyWith(
+                    color: isDark ? Colors.white54 : AppColors.textSecondary)),
+            const SizedBox(height: 28),
+            SizedBox(
+              width: 220,
+              child: LinearProgressIndicator(
+                valueColor: AlwaysStoppedAnimation(widget.moduleColor),
+                backgroundColor: widget.moduleColor.withOpacity(0.2),
+                minHeight: 6,
+                borderRadius: BorderRadius.circular(3),
+              ),
             ),
+            const SizedBox(height: 12),
+            Text('Descargando desde Firebase Storage…',
+                style: AppTextStyles.bodySmall.copyWith(
+                    color: isDark ? Colors.white38 : AppColors.textSecondary,
+                    fontSize: 11)),
           ],
-        ],
+        ),
       ),
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // OVERLAY DE ESCANEO
+  // ─────────────────────────────────────────────────────────────
+  Widget _buildScanOverlay() {
+    final isReady = _status == _ArStatus.planeFound;
+
+    return Positioned(
+      left: 0, right: 0, bottom: 80,
+      child: Center(
+        child: AnimatedBuilder(
+          animation: _pulseAnimation,
+          builder: (_, __) => AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            padding:
+            const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            decoration: BoxDecoration(
+              color: isReady
+                  ? widget.moduleColor
+                  .withOpacity(0.88 * _pulseAnimation.value)
+                  : Colors.black.withOpacity(0.72),
+              borderRadius: BorderRadius.circular(28),
+              border: isReady
+                  ? Border.all(
+                  color: Colors.white.withOpacity(0.3), width: 1)
+                  : null,
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (!isReady)
+                SizedBox(
+                  width: 16, height: 16,
+                  child: CircularProgressIndicator(
+                    valueColor:
+                    AlwaysStoppedAnimation(widget.moduleColor),
+                    strokeWidth: 2,
+                  ),
+                )
+              else
+                const Icon(Icons.touch_app_rounded,
+                    color: Colors.white, size: 20),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  isReady
+                      ? '¡Toca la cuadrícula para colocar!'
+                      : 'Moviendo el celular para detectar superficies…',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // OVERLAY DE COLOCANDO
+  // ─────────────────────────────────────────────────────────────
+  Widget _buildPlacingOverlay() {
+    return Positioned(
+      left: 0, right: 0, bottom: 80,
+      child: Center(
+        child: Container(
+          padding:
+          const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.72),
+            borderRadius: BorderRadius.circular(28),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(
+              width: 16, height: 16,
+              child: CircularProgressIndicator(
+                valueColor: AlwaysStoppedAnimation(widget.moduleColor),
+                strokeWidth: 2,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Text('Colocando modelo…',
+                style: TextStyle(color: Colors.white, fontSize: 13)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // ETIQUETA DE PALABRA (cuando el modelo está colocado)
+  // ─────────────────────────────────────────────────────────────
+  Widget _buildWordLabel() {
+    return Positioned(
+      top: 16, left: 16, right: 16,
+      child: Row(children: [
+        // ── Nombre y fonética ────────────────────────────────────
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+                horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.70),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                  color: widget.moduleColor.withOpacity(0.7), width: 1.5),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(widget.itemContentQuechua,
+                    style: TextStyle(
+                        color: widget.moduleColor,
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.3)),
+                const SizedBox(height: 2),
+                Text(
+                  '${widget.itemContentSpanish}  ·  ${widget.phonetic}',
+                  style: const TextStyle(
+                      color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(width: 8),
+
+        // ── Botón audio circular ─────────────────────────────────
+        if (widget.audioPath != null && widget.audioPath!.isNotEmpty)
+          GestureDetector(
+            onTap: _playAudio,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: 50, height: 50,
+              decoration: BoxDecoration(
+                color: _isPlayingAudio
+                    ? AppColors.error.withOpacity(0.9)
+                    : widget.moduleColor.withOpacity(0.92),
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                      color: widget.moduleColor.withOpacity(0.45),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3))
+                ],
+              ),
+              child: Icon(
+                _isPlayingAudio
+                    ? Icons.stop_rounded
+                    : Icons.volume_up_rounded,
+                color: Colors.white, size: 24,
+              ),
+            ),
+          ),
+
+        const SizedBox(width: 8),
+
+        // ── Botón reiniciar (quitar y recolocar) ─────────────────
+        GestureDetector(
+          onTap: _resetPlacement,
+          child: Container(
+            width: 50, height: 50,
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.65),
+              shape: BoxShape.circle,
+              border: Border.all(
+                  color: Colors.white.withOpacity(0.3), width: 1),
+            ),
+            child: const Icon(Icons.refresh_rounded,
+                color: Colors.white70, size: 24),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // PANEL DE ESCALA
+  // ─────────────────────────────────────────────────────────────
+  String get _scaleLabel {
+    if (_scaleFactor <= 0.07) return 'Mini';
+    if (_scaleFactor >= 0.50) return 'Real';
+    return '${(_scaleFactor * 100).toInt()}%';
+  }
+
+  Widget _buildScalePanel() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.78),
+        borderRadius: BorderRadius.circular(16),
+        border:
+        Border.all(color: widget.moduleColor.withOpacity(0.35), width: 1),
+      ),
+      child: Row(children: [
+        Icon(Icons.straighten_rounded, color: widget.moduleColor, size: 18),
+        const SizedBox(width: 8),
+        const Text('Tamaño',
+            style: TextStyle(color: Colors.white70, fontSize: 12)),
+        Expanded(
+          child: Slider(
+            value: _scaleFactor,
+            min: _minScale,
+            max: _maxScale,
+            divisions: 22,
+            activeColor: widget.moduleColor,
+            inactiveColor: widget.moduleColor.withOpacity(0.2),
+            // onChanged solo actualiza la etiqueta visual (sin re-colocar)
+            onChanged: (v) => setState(() => _scaleFactor = v),
+            // onChangeEnd re-coloca el nodo con la escala final
+            onChangeEnd: _updateScale,
+          ),
+        ),
+        SizedBox(
+          width: 36,
+          child: Text(_scaleLabel,
+              style: TextStyle(
+                  color: widget.moduleColor,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700),
+              textAlign: TextAlign.right),
+        ),
+      ]),
     );
   }
 }

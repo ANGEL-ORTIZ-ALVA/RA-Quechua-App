@@ -26,9 +26,11 @@ dependencies:
   path_provider: ^2.1.1
   path: ^1.8.3
 
-  # Realidad Aumentada
-  # Visor 3D y Realidad Aumentada
-  model_viewer_plus: ^1.8.0
+  # ── Realidad Aumentada ──────────────────────────────────────────
+  # ARCore nativo: detección de planos, placement real, tap en modelo.
+  # Reemplaza model_viewer_plus (Scene Viewer / WebView).
+  # Requiere minSdk = 24 en build.gradle.kts.
+  ar_flutter_plugin_flutterflow: ^0.7.39
 
   # Audio
   audioplayers: ^6.0.0
@@ -44,8 +46,11 @@ dependencies:
   # Iconos
   cupertino_icons: ^1.0.6
 
-  # Caché de imágenes
+  # Caché de imágenes y archivos
+  # NOTA: flutter_cache_manager ya se usaba en el código (audio/modelos)
+  # pero no estaba declarado explícitamente — se agrega aquí.
   cached_network_image: ^3.3.1
+  flutter_cache_manager: ^3.3.1
 
 dev_dependencies:
   flutter_test:
@@ -69,9 +74,3 @@ flutter_launcher_icons:
   #   - assets/models/
   #   - assets/audio/
   #   - assets/icons/
-
-  # Fuentes personalizadas (opcional)
-  # fonts:
-  #   - family: Schyler
-  #     fonts:
-  #       - asset: fonts/Schyler-Regular.ttf
