@@ -21,7 +21,7 @@ android {
 
     defaultConfig {
         applicationId = "com.quechua.app.ra_quechua_app"
-        minSdk = 24
+        minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

@@ -30,7 +30,7 @@ dependencies:
   # ARCore nativo: detección de planos, placement real, tap en modelo.
   # Reemplaza model_viewer_plus (Scene Viewer / WebView).
   # Requiere minSdk = 24 en build.gradle.kts.
-  ar_flutter_plugin_flutterflow: ^0.7.39
+  model_viewer_plus: ^1.9.3
 
   # Audio
   audioplayers: ^6.0.0
