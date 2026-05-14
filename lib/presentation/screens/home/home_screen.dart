@@ -598,9 +598,8 @@ class _HomeTabState extends State<_HomeTab> {
     final started = pct > 0;
     final completed = pct >= 100;
     final mc = AppColors.getModuleColor(module.id ?? 1);
-
-    // FIX dark mode: asegura legibilidad del subtítulo Quechua
     final mcReadable = _readableModuleColor(mc, isDark);
+    final hasPortada = module.imagePath.isNotEmpty;
 
     return GestureDetector(
       onTap: () async {
@@ -610,7 +609,6 @@ class _HomeTabState extends State<_HomeTab> {
       },
       child: Container(
         margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
           borderRadius: BorderRadius.circular(14),
@@ -624,92 +622,183 @@ class _HomeTabState extends State<_HomeTab> {
             BoxShadow(
                 color: mc.withOpacity(0.07),
                 blurRadius: 6,
-                offset: const Offset(0, 2))
+                offset: const Offset(0, 2)),
           ],
         ),
-        child: Row(children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              // FIX dark mode: icono del módulo más visible en fondo oscuro
-              color: isDark
-                  ? mcReadable.withOpacity(0.18)
-                  : mc.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(AppColors.getModuleIcon(module.icon),
-                // FIX dark mode: icono con color aclarado
-                color: mcReadable,
-                size: 24),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  Expanded(
-                    child: Text(module.name,
-                        style: AppTextStyles.bodyLarge.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: isDark ? Colors.white : null)),
-                  ),
-                  if (completed)
-                    Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: const BoxDecoration(
-                          color: AppColors.success, shape: BoxShape.circle),
-                      child: const Icon(Icons.check,
-                          color: Colors.white, size: 11),
-                    ),
-                ]),
-                const SizedBox(height: 2),
-                // FIX dark mode: subtítulo Quechua con color legible
-                Text(module.nameQuechua,
-                    style: AppTextStyles.bodySmall.copyWith(
-                        color: mcReadable,
-                        fontWeight: FontWeight.w500)),
-                const SizedBox(height: 7),
-                Row(children: [
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: pct / 100,
-                        backgroundColor:
-                        mc.withOpacity(isDark ? 0.15 : 0.1),
-                        valueColor: AlwaysStoppedAnimation<Color>(mcReadable),
-                        minHeight: 5,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+
+            // ── Portada banner (solo si tiene imagen) ──────────────
+            if (hasPortada)
+              ClipRRect(
+                borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(13)),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 90,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.network(
+                        module.imagePath,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(
+                          color: mc.withOpacity(0.2),
+                          child: Icon(
+                              AppColors.getModuleIcon(module.icon),
+                              color: mcReadable,
+                              size: 32),
+                        ),
                       ),
-                    ),
+                      // Degradado inferior para legibilidad
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.transparent,
+                              Colors.black.withOpacity(0.52),
+                            ],
+                          ),
+                        ),
+                      ),
+                      // Badge nivel (esquina inferior izquierda)
+                      Positioned(
+                        bottom: 8,
+                        left: 10,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: mc.withOpacity(0.88),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            module.levelQuechua,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                      // Badge completado (esquina superior derecha)
+                      if (completed)
+                        Positioned(
+                          top: 8,
+                          right: 8,
+                          child: Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: const BoxDecoration(
+                                color: AppColors.success,
+                                shape: BoxShape.circle),
+                            child: const Icon(Icons.check,
+                                color: Colors.white, size: 13),
+                          ),
+                        ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  Text(
-                    started ? '${pct.toInt()}%' : 'Nuevo',
-                    style: AppTextStyles.bodySmall.copyWith(
-                        color: started
-                            ? mcReadable
-                            : (isDark
-                            ? Colors.white38
-                            : AppColors.textSecondary),
-                        fontWeight: FontWeight.w600,
-                        fontSize: 11),
+                ),
+              ),
+
+            // ── Fila icon + nombre + progreso ──────────────────────
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(children: [
+                Container(
+                  width: hasPortada ? 40 : 46,
+                  height: hasPortada ? 40 : 46,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? mcReadable.withOpacity(0.18)
+                        : mc.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                ]),
-              ],
+                  child: Icon(
+                    AppColors.getModuleIcon(module.icon),
+                    color: mcReadable,
+                    size: hasPortada ? 20 : 24,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        Expanded(
+                          child: Text(
+                            module.name,
+                            style: AppTextStyles.bodyLarge.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? Colors.white : null),
+                          ),
+                        ),
+                        // Completado solo se muestra aquí si no hay portada
+                        // (con portada lo muestra el badge en la imagen)
+                        if (completed && !hasPortada)
+                          Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: const BoxDecoration(
+                                color: AppColors.success,
+                                shape: BoxShape.circle),
+                            child: const Icon(Icons.check,
+                                color: Colors.white, size: 11),
+                          ),
+                      ]),
+                      const SizedBox(height: 2),
+                      Text(
+                        module.nameQuechua,
+                        style: AppTextStyles.bodySmall.copyWith(
+                            color: mcReadable,
+                            fontWeight: FontWeight.w500),
+                      ),
+                      const SizedBox(height: 7),
+                      Row(children: [
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: pct / 100,
+                              backgroundColor:
+                              mc.withOpacity(isDark ? 0.15 : 0.1),
+                              valueColor:
+                              AlwaysStoppedAnimation<Color>(mcReadable),
+                              minHeight: 5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          started ? '${pct.toInt()}%' : 'Nuevo',
+                          style: AppTextStyles.bodySmall.copyWith(
+                              color: started
+                                  ? mcReadable
+                                  : (isDark
+                                  ? Colors.white38
+                                  : AppColors.textSecondary),
+                              fontWeight: FontWeight.w600,
+                              fontSize: 11),
+                        ),
+                      ]),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  Icons.arrow_forward_ios,
+                  size: 13,
+                  color: isDark ? Colors.white38 : AppColors.textSecondary,
+                ),
+              ]),
             ),
-          ),
-          const SizedBox(width: 8),
-          Icon(Icons.arrow_forward_ios,
-              size: 13,
-              // FIX dark mode: flecha más visible
-              color: isDark ? Colors.white38 : AppColors.textSecondary),
-        ]),
+          ],
+        ),
       ),
     );
   }
-
   // ─── TARJETA DE MÓDULO BLOQUEADO ───
   Widget _buildLockedModuleCard(ModuleModel module, bool isDark) {
     // FIX dark mode: colores más claros para contraste en fondo oscuro

@@ -26,7 +26,7 @@ class DatabaseHelper {
     final path = join(dbPath, filePath);
     return await openDatabase(
       path,
-      version: 31, // ← v31
+      version: 33,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -60,7 +60,8 @@ class DatabaseHelper {
         level TEXT NOT NULL DEFAULT 'basico',
         block TEXT NOT NULL DEFAULT 'A',
         block_name TEXT NOT NULL DEFAULT '',
-        order_index INTEGER NOT NULL
+        order_index INTEGER NOT NULL,
+        image_path TEXT NOT NULL DEFAULT ''
       )
     ''');
 
@@ -167,6 +168,8 @@ class DatabaseHelper {
     if (oldVersion >= 28 && oldVersion < 29) await _migrateV29(db);
     if (oldVersion >= 29 && oldVersion < 30) await _migrateV30(db);
     if (oldVersion >= 30 && oldVersion < 31) await _migrateV31(db);
+    if (oldVersion >= 31 && oldVersion < 32) await _migrateV32(db);
+    if (oldVersion >= 32 && oldVersion < 33) await _migrateV33(db);
   }
 
   Future<void> _dropAllTables(Database db) async {
@@ -631,8 +634,348 @@ class DatabaseHelper {
     print('✅ Migración v31 completada');
   }
   // ================================================================
+  // MIGRACIÓN v31 → v32 — image_path en modules + imágenes de ítems
+  // ================================================================
+  Future<void> _migrateV32(Database db) async {
+    print('🔄 Migración v31→v32: image_path en módulos e ítems...');
+
+    // 1. Nueva columna
+    await db.execute(
+        "ALTER TABLE modules ADD COLUMN image_path TEXT NOT NULL DEFAULT ''");
+
+    // 2. Portadas de módulos
+    final portadas = <int, String>{
+      1:  'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPronombres%2Fportada.jpg?alt=media&token=50e3db33-1ba4-4623-9747-8f2388c2a009',
+      2:  'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fverbos%2Fportada.jpg?alt=media&token=34e3fcd6-3231-4b49-9a87-059e3bfccf1a',
+      3:  'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fpresente%20continuo%2Fportada.jpg?alt=media&token=95286276-001c-4338-b544-e3291ebb91b5',
+      7:  'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fadjetivos%2Fportada.jpg?alt=media&token=e53838d3-a5d5-41ec-8cf7-4079822d3699',
+      8:  'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fposesion%2Fportada.jpg?alt=media&token=0324049a-1bb4-4696-805b-85e6bfced389',
+      9:  'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FUbicaci%C3%B3n%2Fportada.jpg?alt=media&token=28d0abc3-c44d-4fc1-b26f-14094258ec89',
+      11: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fportada.jpg?alt=media&token=6028924e-0db5-420e-8520-b9465c8d5d2f',
+      12: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2020%20al%2090%2Fportada-avanzado.jpg?alt=media&token=95c5b79b-6725-43a3-8657-1fd6a8d4965e',
+      13: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2Fportada.jpg?alt=media&token=b77ef194-a9ab-459e-adb4-f2389cbdd482',
+      14: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20de%20lugar%2Fportada.jpg?alt=media&token=4092dca3-f432-47b8-9a96-8f932d6e9b0b',
+      15: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FTiempo%20pasado%2Fportada.jpg?alt=media&token=bab75cd5-c949-4b34-b27f-add645e50770',
+      16: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FTiempo%20futuro%2Fportada.jpg?alt=media&token=afc035f3-c8b6-4d04-ac26-ba4a89ef6bdf',
+      17: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FDias%20y%20semanas%2Fportada.jpg?alt=media&token=55519d31-770f-4378-9f6f-ddaf00e6b997',
+      18: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FMeses%20y%20tiempo%2Fportada.jpg?alt=media&token=d4bfc7fd-8cd4-463f-9315-bcbcb6cb93e9',
+      19: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FEstados%20de%20animo%2Fportada.jpg?alt=media&token=1d6da05d-e794-4bdc-9189-a066aa012fc2',
+      21: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FInterjecciones%2Fportada.jpg?alt=media&token=eeb2b0b0-d470-4599-976f-b58879c48f3f',
+      22: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20basicas%2Fportada.jpg?alt=media&token=a847e8e3-e046-4389-83e6-fd24d1b43c1f',
+      23: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FImayna-como%2Fportada.jpg?alt=media&token=e956b6de-56df-4eea-9479-9d578cefa0ee',
+      24: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FVocales%2Fportada%20vocales.jpg?alt=media&token=1b3d5e9b-ff3b-41a0-9f2b-72e43fb3e73a',
+      25: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FVocales%2Fportada%20vocales.jpg?alt=media&token=1b3d5e9b-ff3b-41a0-9f2b-72e43fb3e73a',
+      26: 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2Fportada.jpg?alt=media&token=46073a06-c388-40f9-bedd-cd36ec1e548f',
+    };
+    for (final e in portadas.entries) {
+      await db.rawUpdate(
+          'UPDATE modules SET image_path = ? WHERE id = ?', [e.value, e.key]);
+    }
+
+    // 3. Imágenes de ítems ──────────────────────────────────────────
+    // Vocales
+    const vA = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FVocales%2FA.jpg?alt=media&token=c7c47eb7-6715-41fd-9b9e-d7c926a2e783';
+    const vI = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FVocales%2FI.jpg?alt=media&token=70c8c2a1-a2ec-4986-bd3b-e0ac3fbf7b51';
+    const vU = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FVocales%2FU.jpg?alt=media&token=8a23e6e9-a6cf-434c-9e3c-f7d5cc6a7c48';
+    // Abecedario
+    const aH  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FAbecedario%2FH.jpg?alt=media&token=0857a614-6669-40b0-b4dc-49d9f97f0295';
+    const aL  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FAbecedario%2FL.jpg?alt=media&token=c0db26a0-d681-4c65-846b-472086d14d59';
+    const aLL = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FAbecedario%2FLL.jpg?alt=media&token=2b57f223-e331-42b3-a03b-ec9767136450';
+    const aM  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FAbecedario%2FM.jpg?alt=media&token=8951d781-6136-484b-a7b4-357f3871834d';
+    const aNt = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FAbecedario%2F%C3%91.jpg?alt=media&token=ee019148-fc08-4275-bbc5-b51d940016b7';
+    const aQ  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FAbecedario%2FQ.jpg?alt=media&token=93aaded0-7994-4b1c-90fb-fd37e38a58ba';
+    // Pronombres
+    const pTu  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPronombres%2Ftu.jpg?alt=media&token=972c9dc9-409e-4bcb-90d4-c0f3d20524da';
+    const pEE  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPronombres%2FelElla.jpg?alt=media&token=55b0ebc0-7357-423a-8466-976d0242c612';
+    const pEEs = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPronombres%2FellosEllas.jpg?alt=media&token=bae80c18-5304-4a87-83fc-8e9e39f9b1f6';
+    const pNI  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPronombres%2Fnosotros-Incluido.jpg?alt=media&token=2670a091-fbf1-45e4-a6e8-5a763ed299f4';
+    const pNE  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPronombres%2Fnosotros-excluido.jpg?alt=media&token=90c7781f-7f93-48ef-9195-b1bbd9dfac40';
+    const pUs  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPronombres%2Fustedes.jpg?alt=media&token=d55145e0-eff2-4960-a5c4-a3bfebe90d45';
+    // Verbos
+    const vBailar  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fverbos%2Fbailar.jpg?alt=media&token=2ba77949-e3fc-46e9-9112-b5d71268a80d';
+    const vBeber   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fverbos%2Fbeber.jpg?alt=media&token=c481bb31-d2c4-49c0-9803-7ab3721e5ada';
+    const vCaminar = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fverbos%2Fcaminar.jpg?alt=media&token=2127ebcb-a6c5-4414-8592-5096654f6f20';
+    const vCantar  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fverbos%2Fcantar.jpg?alt=media&token=1e5eaf3d-e13e-45d1-a6cf-7d37ae29f376';
+    const vCocinar = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fverbos%2Fcocinar.jpg?alt=media&token=d6e6272f-5f08-4ff1-9c44-f5395b7130f5';
+    const vComer   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fverbos%2Fcomer.jpg?alt=media&token=945eee68-e0a1-44c9-842b-0568bd30c0d4';
+    const vDormir  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fverbos%2Fdormir.jpg?alt=media&token=7fbaa3f8-152e-4539-9adf-15413f820fb8';
+    const vHablar  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fverbos%2Fhablar.jpg?alt=media&token=4edd1be8-73af-409e-8189-f58bdac1d0ce';
+    const vJugar   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fverbos%2Fjugar.jpg?alt=media&token=a720141e-dc05-4a9a-9a14-9fb235322fdc';
+    const vChkan   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fpresente%20continuo%2Fchkan.jpg?alt=media&token=a48ee40c-66f3-47bb-80d6-badbd273dc81';
+    // Adjetivos
+    const adjWira    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fadjetivos%2Fwira.jpg?alt=media&token=ce716413-81ed-42f3-9366-1586a5fd0e7c';
+    const adjWayra   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fadjetivos%2FWayra.jpg?alt=media&token=892a32db-f078-4d81-b64b-eed3c3e91823';
+    const adjMiski   = "https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fadjetivos%2FMisk'i.jpg?alt=media&token=0b76116f-722d-4271-976b-6b861bbb4f20";
+    const adjSasa    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fadjetivos%2FSasa.jpg?alt=media&token=cc30fabf-7893-4e8a-aaf0-4635b9e6763e';
+    // Posesión / Ubicación / Formación
+    const sfPa    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fposesion%2Fpa.jpg?alt=media&token=9fb5a5ac-e2b9-4c90-9094-fed7ce626b00';
+    const sfKama  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FUbicaci%C3%B3n%2Fkama.jpg?alt=media&token=1c6401c0-5afd-4340-ba21-0ff467b6de1c';
+    const sfMan   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FUbicaci%C3%B3n%2Fman.jpg?alt=media&token=1a7f7b3f-9aed-4412-a9be-49f6717c5845';
+    const sfManta = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FUbicaci%C3%B3n%2Fmanta.jpg?alt=media&token=f0cdaa3b-2023-4bed-9065-88979480b0c9';
+    const sfWan   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FUbicaci%C3%B3n%2Fwan.jpg?alt=media&token=c188d97a-bfe7-4155-886c-94cce2e8a2bf';
+    const sfCha   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FFormaci%C3%B3n%20de%20palabras%2Fcha.jpg?alt=media&token=46dda181-8b39-4786-a303-4eda273029bd';
+    const sfKuna  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FFormaci%C3%B3n%20de%20palabras%2Fkuna.jpg?alt=media&token=399c0b6b-235e-4859-8bb6-a1f85a635541';
+    // Espacio y posición
+    const eHawa   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2FHawa.jpg?alt=media&token=4ad30dc2-4af3-4036-9eb1-76758f627d07';
+    const eUku    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2FUku.jpg?alt=media&token=07280091-6123-4acd-a27a-9f853b5dd594';
+    const eNawpa  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2F%C3%91awpa.jpg?alt=media&token=7b4c453c-98f8-414b-bfde-e24e82125c9b';
+    const eQipa   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2FQipa.jpg?alt=media&token=2960f51c-ed7c-452d-b09d-26b3f9a69fbc';
+    const eChawpi = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2FChawpi.jpg?alt=media&token=d8d21de3-a8bf-4bcf-9e81-f271a1dfa887';
+    const eQaylla = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2FQaylla.jpg?alt=media&token=9b459d04-e519-44d1-bdf5-192098ea48cf';
+    const eKaru   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2FKaru.jpg?alt=media&token=ea97904e-3b52-4fd8-b7f9-2a3af4b1bee4';
+    const eLloqe  = "https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2FLloq'e.jpg?alt=media&token=c536109c-770e-48fa-a25f-84f71607b624";
+    const ePana   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2FPa%C3%B1a.jpg?alt=media&token=6145831f-6427-4857-96b4-938062de4df6';
+    const eNawpallata = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2F%C3%91awpallata%20riy.jpg?alt=media&token=f63605b2-4670-401d-ae32-4695c9ae0a98';
+    const eKutimuy    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2FKutimuy.jpg?alt=media&token=82d43dae-cd7d-40c1-bf91-632d00e28308';
+    // Preguntas
+    const qMaypi    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20basicas%2FMaypi.jpg?alt=media&token=f6309c8c-998f-4979-a306-0fde78f3cfd6';
+    const qMaymanta = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20de%20lugar%2FMaymanta.jpg?alt=media&token=900f77a8-c9fc-4c41-acc4-4101cb4cf1bc';
+    const qMaymantan= 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20de%20lugar%2FMaymantan.jpg?alt=media&token=e116fa0f-a3c0-461f-9448-d29cec54c274';
+    const qMaykaqmi = "https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20de%20lugar%2FMayk'aqmi.jpg?alt=media&token=b183bb43-9fd7-4649-bbe0-2f2e50ac2c8f";
+    const qImataq   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20basicas%2FImataq.jpg?alt=media&token=c0cb6341-b47f-4942-bcce-30fad157298f';
+    const qPitaq    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20basicas%2FPitaq.jpg?alt=media&token=624b603d-5ac8-47fc-a873-1cfb2da3fd09';
+    const qHaykaq   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20basicas%2FHaykaq.jpg?alt=media&token=5e1fdbd1-48b1-43cf-89d0-071177328217';
+    const qImayna   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20basicas%2FImayna.jpg?alt=media&token=8c347b57-7575-4193-8692-b05d7adef76b';
+    const qImaq     = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20basicas%2FImaq.jpg?alt=media&token=0d69acde-b636-4120-9288-d785db6e64c6';
+    // Imayna
+    const imTam  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FImayna-como%2FImaynatam.jpg?alt=media&token=73be1138-41fe-427d-b646-bbef3c83eaa0';
+    const imLla  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FSaludos%20y%20Cortes%C3%ADa%2FImaynalla%20kachkanki.jpg?alt=media&token=dd52bb11-3306-4087-bdbd-89eecc284f49';
+    // Meses y tiempo
+    const tQayna    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FMeses%20y%20tiempo%2FQayna.jpg?alt=media&token=e3e0161d-ba3b-4194-898f-f7009d8894af';
+    const tKunan    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FMeses%20y%20tiempo%2FKunan.jpg?alt=media&token=728e8309-215d-4029-8472-a1b8598edd15';
+    const tPaqarin  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FMeses%20y%20tiempo%2FPaqarin.jpg?alt=media&token=da7fd669-0e65-4163-b4b9-b93449c3d277';
+    const tQaynaP   = "https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FMeses%20y%20tiempo%2FQayna%20p'unchaw.jpg?alt=media&token=d6b60f24-b8ac-4717-b909-758a232f10f1";
+    const tHamuqP   = "https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FMeses%20y%20tiempo%2FHamuq%20p'unchaw.jpg?alt=media&token=cc31ce46-693a-4b88-ac78-54cf810fe0c5";
+    const tWata     = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FMeses%20y%20tiempo%2FWata.jpg?alt=media&token=3b777430-f265-43d9-bd1c-cadcb84c9812';
+    // Días
+    const dMartes    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FDias%20y%20semanas%2FMartes.jpg?alt=media&token=85c3e271-5e54-472e-bfe6-4d8c02c57517';
+    const dMiercoles = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FDias%20y%20semanas%2FMi%C3%A9rcoles.jpg?alt=media&token=09c6d7d6-2620-4597-938f-f76eeb0df2f2';
+    const dJueves    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FDias%20y%20semanas%2FJueves.jpg?alt=media&token=44e152cd-b47c-4315-a690-443b53e882de';
+    const dViernes   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FDias%20y%20semanas%2FViernes.jpg?alt=media&token=3ad95655-4656-4200-b08f-cc5aea0083e7';
+    const dSabado    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FDias%20y%20semanas%2FS%C3%A1bado.jpg?alt=media&token=23e2c11c-1754-45d5-8e56-f127c4b966a4';
+    // Estados de ánimo
+    const anKusiy    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FEstados%20de%20animo%2FKusiy.jpg?alt=media&token=f872416c-94a2-4649-bf17-896e5894557b';
+    const anLlaki    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FEstados%20de%20animo%2FLlaki.jpg?alt=media&token=ddefd4af-423d-48b7-b9e2-1b0ae20b4465';
+    const anPhina    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FEstados%20de%20animo%2FPhi%C3%B1a.jpg?alt=media&token=21fa9292-3c21-441a-818e-c7c96d2ca613';
+    const anManchay  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FEstados%20de%20animo%2FManchay.jpg?alt=media&token=6af00ba0-bb6d-48da-8b64-bfd7b6833c39';
+    const anMunayn   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FEstados%20de%20animo%2FMunayniyuq.jpg?alt=media&token=c9cab619-baf8-4568-956a-ff871947f566';
+    const anSayaylla = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FEstados%20de%20animo%2FSayaylla.jpg?alt=media&token=59999f5e-f79c-41dc-9ff7-c0cedb6a2d84';
+    // Interjecciones
+    const inAchachay = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FInterjecciones%2FAchachay.jpg?alt=media&token=f188fe3c-7a87-4f30-a3b9-3f812696a089';
+    const inAchakaw  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FInterjecciones%2FAchakaw.jpg?alt=media&token=d7e42cee-4c84-4981-91a3-8b34e91ea3e6';
+    const inAnanaw   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FInterjecciones%2FAnanaw.jpg?alt=media&token=d3b703a2-41fe-4e1c-ab51-c144d8f7154a';
+    const inAri      = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FInterjecciones%2FAr%C3%AD.jpg?alt=media&token=9993f88b-dcd5-4e98-bd9f-69c0e2bde869';
+    const inAtataw   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FInterjecciones%2FAtataw.jpg?alt=media&token=75bc21e6-a127-4684-b7e0-aabe171144a6';
+    const inManan    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FInterjecciones%2FManan.jpg?alt=media&token=146c5a6a-ae84-483f-8171-bae5c45da1d6';
+    const inQayniy   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FInterjecciones%2FQayniy.jpg?alt=media&token=434cd07d-96f9-44ed-8ddb-1302cab9180e';
+    // Palabras prestadas
+    const prPapa    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2FPapa.jpg?alt=media&token=4342c35c-4c9e-439c-a0cd-9f74f0a68b99';
+    const prPuma    = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2FPuma.jpg?alt=media&token=e2a74200-05d4-41f4-8738-85aa1e546c91';
+    const prKancha  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2FKancha.jpg?alt=media&token=e71dfda4-9c42-4649-9701-68e8261a02c9';
+    const prChuqllu = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2FChuqllu.jpg?alt=media&token=3c290591-d36b-4eb5-b5c0-ed56620ec5a5';
+    const prPalta   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2FPalta.jpg?alt=media&token=aed727d8-4ca5-4104-b7aa-5cc645e0eb3d';
+    const prQalata  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2FQalata.jpg?alt=media&token=8bc51651-5020-41da-9635-c39f6229e315';
+    const prKarpa   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2FKarpa.jpg?alt=media&token=ab13e875-bb34-47c9-aec6-201c0f8558d6';
+    const prAutoy   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2FAutoy.jpg?alt=media&token=ff381f3f-30df-466b-808a-88eb2d7224c6';
+    const prCelular = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2FCelularpi.jpg?alt=media&token=bf5a324a-5368-44e5-aaaf-eda56e556253';
+    const prTV      = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2FTelevisi%C3%B3npi.jpg?alt=media&token=809b01c2-8d5a-4763-9061-64f39f8023ed';
+    const prComput  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2FComputadorawan.jpg?alt=media&token=bae280dc-768d-4fba-ab6f-91cca528ee32';
+    const prHospital= 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2FHospitalman.jpg?alt=media&token=a0d44af6-fd3b-4088-b946-1fde1cbad400';
+    // Reutilizadas (naturaleza / animales / familia)
+    const rUrqu   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fnaturaleza%2FMonta%C3%B1a.jpg?alt=media&token=903d47f0-de4d-4dfb-870a-e9acee4409cf';
+    const rTika   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fnaturaleza%2FFlor.jpg?alt=media&token=49b200e8-0833-498c-9c4d-fdf710401f85';
+    const rRumi   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fnaturaleza%2FPiedra.jpg?alt=media&token=15a202ec-e461-4b6b-aa6f-dd99f6fb4e40';
+    const rMisi   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fanimales%2FGato.jpg?alt=media&token=05850973-8bf0-4fe7-954f-9332feddac57';
+    const rAllqu  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fanimales%2FPerro.jpg?alt=media&token=d8157b5d-93f9-44d0-a33b-da0a1becff3c';
+    const rWasi   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Ffamilia%2FCasa.jpg?alt=media&token=bd6b7ebc-866f-45e6-b635-580a0091d122';
+    const rInti   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fnaturaleza%2FSol.jpg?alt=media&token=5c211b42-d40c-4735-bbf5-276f7de41af5';
+    const rKilla  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fnaturaleza%2FLuna.jpg?alt=media&token=162d37ea-ad8c-4e74-92b3-f60cae76639b';
+    const rLlama  = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fanimales%2FLlama.jpg?alt=media&token=6c7d9b5d-e795-47e7-a334-88764f5854bc';
+    const rKuntur = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fanimales%2FC%C3%B3ndor.jpg?alt=media&token=9fd31aa7-b3a9-415f-a333-bc938c1efb2b';
+    const rPaqu   = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fanimales%2FAlpaca.jpg?alt=media&token=93040399-2380-4eeb-955d-53ee1b76f520';
+    // Números 11-19
+    const n11='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2011%20al%2019%2F11.jpg?alt=media&token=83f6ffec-717f-41a7-bb08-22ccd8eb1799';
+    const n12='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2011%20al%2019%2F12.jpg?alt=media&token=97d31f5e-e78b-4034-8515-ef006225f388';
+    const n13='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2011%20al%2019%2F13.jpg?alt=media&token=4fcbaf36-e8da-48d4-b21f-e724dcf6baf7';
+    const n14='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2011%20al%2019%2F14.jpg?alt=media&token=f5890330-0f81-40b9-9e76-2b7e61532395';
+    const n15='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2011%20al%2019%2F15.jpg?alt=media&token=524b365e-f875-4201-99d5-78b2865ec2b4';
+    const n16='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2011%20al%2019%2F16.jpg?alt=media&token=c2b730e9-0016-4cca-97dc-a4b29bb9b57b';
+    const n17='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2011%20al%2019%2F17.jpg?alt=media&token=71a762e8-fe9d-4410-aa10-2296b527ac81';
+    const n18='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2011%20al%2019%2F18.jpg?alt=media&token=d4bfc76c-0b78-405c-8dcb-5f24b2bab520';
+    const n19='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2011%20al%2019%2F19.jpg?alt=media&token=b9b9d4e9-b03c-4ccd-898c-ac9fe1a559ad';
+    // Números 20-90
+    const n20='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2020%20al%2090%2F20.jpg?alt=media&token=88a6c44f-4587-4a73-a80e-8720e5f775ee';
+    const n30='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2020%20al%2090%2F30.jpg?alt=media&token=0be80779-d1e2-41fd-a4ff-f5bcdcbaa9cd';
+    const n40='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2020%20al%2090%2F40.jpg?alt=media&token=10a8d322-59df-4d0c-a853-26df523c508b';
+    const n50='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2020%20al%2090%2F50.jpg?alt=media&token=75f57c85-7cad-4b06-b126-ca209742e0a6';
+    const n60='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2020%20al%2090%2F60.jpg?alt=media&token=44c6f27b-a553-4fd2-a726-c289740a7494';
+    const n70='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2020%20al%2090%2F70.jpg?alt=media&token=1f638bea-01e6-4fcc-90c9-f6105fa7ff2b';
+    const n80='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2020%20al%2090%2F80.jpg?alt=media&token=98883282-1f8b-4d5e-bc76-ee6798fbff40';
+    const n90='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2020%20al%2090%2F90.jpg?alt=media&token=782c7e26-e369-4c80-aa09-0e985ea2f274';
+    // Centenas y miles
+    const n100  ='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fcentenas%20y%20miles%2F100.jpg?alt=media&token=17344468-9ee0-4593-b660-f4c1073b4aa7';
+    const n200  ='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fcentenas%20y%20miles%2F200.jpg?alt=media&token=96f80bfd-b227-41d3-be41-7869d7803f76';
+    const n500  ='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fcentenas%20y%20miles%2F500.jpg?alt=media&token=29dd0ba3-b5e0-4714-b002-0be61506bb59';
+    const n1000 ='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fcentenas%20y%20miles%2F1000.jpg?alt=media&token=126357d7-12c5-431b-ad76-11973daba6d3';
+    const n2000 ='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fcentenas%20y%20miles%2F2000.jpg?alt=media&token=34f55338-c8bb-4dd5-934c-0013d6707ba8';
+    const n10000='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fcentenas%20y%20miles%2F10000.jpg?alt=media&token=df891f31-8ad7-4758-9c65-7776806e1af9';
+
+    // Helper con constraint de módulo (evita colisiones entre módulos)
+    Future<void> updM(String cq, String url, int mid) => db.rawUpdate(
+        'UPDATE items SET image_path = ? WHERE content_quechua = ? '
+            'AND lesson_id IN (SELECT id FROM lessons WHERE module_id = ?)',
+        [url, cq, mid]);
+    // Helper sin constraint (filtra por image_path vacío — seguro para CQs únicos)
+    Future<void> upd(String cq, String url) => db.rawUpdate(
+        'UPDATE items SET image_path = ? '
+            'WHERE content_quechua = ? AND (image_path IS NULL OR image_path = ?)',
+        [url, cq, '']);
+
+    // M24 Vocales
+    await updM('A', vA, 24); await updM('I', vI, 24); await updM('U', vU, 24);
+    // M25 Abecedario
+    await updM('A', vA, 25); await updM('H', aH,  25); await updM('I', vI, 25);
+    await updM('L', aL, 25); await updM('LL',aLL, 25); await updM('M', aM, 25);
+    await updM('Ñ', aNt,25); await updM('Q', aQ,  25); await updM('U', vU, 25);
+    // M1 Pronombres — ítems sueltos
+    await updM('Ñuqa',     aNt, 1); await updM('Qam',     pTu, 1);
+    await updM('Pay',      pEE, 1); await updM('Ñuqanchik',pNI, 1);
+    await updM('Ñuqayku',  pNE, 1); await updM('Qamkuna', pUs, 1);
+    await updM('Paykuna',  pEEs,1);
+    // M1 Pronombres — frases conjugadas (lección 3)
+    await updM('Ñuqa kani',        aNt, 1); await updM('Qam kanki',       pTu, 1);
+    await updM('Pay kan',          pEE, 1); await updM('Ñuqanchik kanchik',pNI, 1);
+    await updM('Qamkuna kankichik',pUs, 1); await updM('Paykuna kanku',    pEEs,1);
+    // M2 Verbos
+    await updM('Llamkay',aLL,      2); await updM('Mikuy',  vComer,  2);
+    await updM('Puriy',  vCaminar, 2); await updM('Puñuy',  vDormir, 2);
+    await updM('Rimay',  vHablar,  2); await updM('Upyay',  vBeber,  2);
+    await updM('Pukllay',vJugar,   2); await updM('Tusuy',  vBailar, 2);
+    await updM('Takiy',  vCantar,  2); await updM('Yanuy',  vCocinar,2);
+    // M3 Presente continuo
+    await updM('-chkan', vChkan, 3);
+    // M7 Adjetivos
+    await updM('Hatun',   rUrqu,    7); await updM('Uchuy',  rMisi,    7);
+    await updM('Wira',    adjWira,  7); await updM('Sumaq',  rTika,    7);
+    await updM("Misk'i",  adjMiski, 7); await updM('Qaqa',   rRumi,    7);
+    await updM('Wayra',   adjWayra, 7); await updM('Sasa',   adjSasa,  7);
+    // M8 Posesión
+    await updM('-y',  rWasi, 8); await updM('-yki',rAllqu,8);
+    await updM('-n',  rWasi, 8); await updM('-pa', sfPa,  8);
+    // M9 Ubicación
+    await updM('-pi',   rWasi,  9); await updM('-manta',sfManta,9);
+    await updM('-man',  sfMan,  9); await updM('-kama', sfKama, 9);
+    await updM('-wan',  sfWan,  9);
+    // M10 Formación
+    await updM('-kuna', sfKuna,  10); await updM('-yuq',  rWasi,   10);
+    await updM('-na',   vCocinar,10); await updM('-qa',   vChkan,  10);
+    await updM('-cha',  sfCha,   10);
+    // M11 Del 11 al 19
+    await updM('Chunka hukniyuq',    n11,11); await updM('Chunka iskayniyuq',  n12,11);
+    await updM('Chunka kimsaniyuq',  n13,11); await updM('Chunka tawaniyuq',   n14,11);
+    await updM('Chunka pichqaniyuq', n15,11); await updM('Chunka suqtaniyuq',  n16,11);
+    await updM('Chunka qanchisniyuq',n17,11); await updM('Chunka pusaqniyuq',  n18,11);
+    await updM('Chunka isqunniyuq',  n19,11);
+    // M12 Decenas
+    await updM('Iskay chunka',  n20,12); await updM('Kimsa chunka',  n30,12);
+    await updM('Tawa chunka',   n40,12); await updM('Pichqa chunka', n50,12);
+    await updM('Suqta chunka',  n60,12); await updM('Qanchis chunka',n70,12);
+    await updM('Pusaq chunka',  n80,12); await updM('Isqun chunka',  n90,12);
+    // M12 Centenas y miles
+    await updM('Pachak',       n100,  12); await updM('Iskay pachak',  n200,  12);
+    await updM('Pichqa pachak',n500,  12); await updM('Waranka',       n1000, 12);
+    await updM('Iskay waranka',n2000, 12); await updM('Chunka waranka',n10000,12);
+    // M13 Espacio — posición
+    await updM('Hawa',  eHawa,  13); await updM('Uku',   eUku,   13);
+    await updM('Ñawpa', eNawpa, 13); await updM('Qipa',  eQipa,  13);
+    await updM('Chawpi',eChawpi,13); await updM('Qaylla',eQaylla,13);
+    await updM('Karu',  eKaru,  13);
+    // M13 Espacio — direcciones
+    await updM("Lloq'e",         eLloqe,      13); await updM('Paña',           ePana,       13);
+    await updM('Ñawpallata riy', eNawpallata, 13); await updM('Kutimuy',        eKutimuy,    13);
+    await updM('Haykapuy',       rWasi,       13); await updM('Lluqsiy',        rWasi,       13);
+    await updM("Lloq'eman kutiy",eLloqe,      13); await updM('Pañaman kutiy',  ePana,       13);
+    // M14 Preguntas de lugar
+    await upd('Maypi?',     qMaypi);   await upd('Maymanta?',  qMaymanta);
+    await upd('Maymantan?', qMaymantan); await upd("Mayk'aqmi?", qMaykaqmi);
+    // M15 + M18: Qayna y Paqarin (mismo token, ambos módulos con image_path='')
+    await upd('Qayna',   tQayna);  await upd('Paqarin', tPaqarin);
+    // M18 Meses y tiempo
+    await updM('Kunan',         tKunan, 18); await updM("Qayna p'unchaw",tQaynaP,18);
+    await updM("Hamuq p'unchaw",tHamuqP,18); await updM('Killa',        rKilla, 18);
+    await updM('Wata',          tWata,  18);
+    // M17 Días y semanas
+    await updM('Killachaw',    rKilla,    17); await updM('Intichaw',    rInti,    17);
+    await updM('Atipachaw',    dMartes,   17); await updM('Qoyllurchaw', dMiercoles,17);
+    await updM('Illapachaw',   dJueves,   17); await updM("Ch'askachaw", dViernes,  17);
+    await updM("K'uychichaw",  dSabado,   17);
+    // M19 Emociones
+    await updM('Kusiy',     anKusiy,   19); await updM('Llaki',     anLlaki,   19);
+    await updM('Phiña',     anPhina,   19); await updM('Manchay',   anManchay, 19);
+    await updM('Munayniyuq',anMunayn,  19); await updM('Sayaylla',  anSayaylla,19);
+    // M21 Interjecciones
+    await updM('Achakaw!', inAchakaw, 21); await updM('Ananaw!',  inAnanaw, 21);
+    await updM('Atataw!',  inAtataw,  21); await updM('Achachay!',inAchachay,21);
+    await updM('Alalaw!',  inAchachay,21); // reusa Achachay
+    await updM('Qayniy!',  inQayniy,  21); await updM('Arí',      inAri,    21);
+    await updM('Manan',    inManan,   21); await updM('Ari chayá!',inAri,   21);
+    // M22 Preguntas básicas
+    await updM('Imataq?',qImataq, 22); await updM('Pitaq?', qPitaq,  22);
+    await updM('Maypi?', qMaypi,  22); await updM('Haykaq?',qHaykaq, 22);
+    await updM('Imayna?',qImayna, 22); await updM('Imaq?',  qImaq,   22);
+    // M23 Imayna
+    await updM('Imaynatam?',  imTam,    23);
+    await updM('Imaynata?',   qImayna,  23); // reusa Imayna PB
+    await updM('Imaynallas?', imLla,    23);
+    // M26 Palabras prestadas — quechuismos (M5 ya tiene imgs → upd con filtro vacío es seguro)
+    await upd('Papa',   prPapa);  await upd('Llama',  rLlama);  await upd('Kuntur', rKuntur);
+    await upd('Paqu',   rPaqu);   await upd('Puma',   prPuma);  await upd('Kancha', prKancha);
+    await upd('Chuqllu',prChuqllu);await upd('Palta',  prPalta); await upd('Qalata', prQalata);
+    await upd('Karpa',  prKarpa);
+    // M26 Mundo moderno
+    await updM('Autoy',         prAutoy,  26); await updM('Celularpi',      prCelular,26);
+    await updM('Televisiónpi',  prTV,     26); await updM('Computadorawan', prComput, 26);
+    await updM('Hospitalman',   prHospital,26);await updM('Allqu ✓',        rAllqu,   26);
+    await updM('Misi ✓',        rMisi,    26); await updM('Wasi ✓',         rWasi,    26);
+    await updM('Llamkay ✓',     aLL,      26);
+
+    // 4. Fix nota Atipachaw
+    await db.rawUpdate(
+        "UPDATE items SET note = 'Atipa (victoria/triunfo) + chaw (día)' "
+            "WHERE content_quechua = 'Atipachaw'");
+
+    print('✅ Migración v32 completada');
+  }
+  // ================================================================
   // DATOS INICIALES: TODOS LOS MÓDULOS (v31)
   // ================================================================
+  Future<void> _migrateV33(Database db) async {
+    print('🔄 Migración v32→v33: imágenes letras del abecedario...');
+
+    const base = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/';
+
+    final letrasImg = <String, String>{
+      'CH': '${base}images%2Ffamilia%2FCharango.jpg?alt=media&token=fdcd4af7-99e6-4df7-816f-c9288bc84602',
+      'K':  '${base}images%2Fnaturaleza%2FLuna.jpg?alt=media&token=162d37ea-ad8c-4e74-92b3-f60cae76639b',
+      'N':  '${base}images%2Fnaturaleza%2FFuego.jpg?alt=media&token=328d11e9-2016-4aea-8eed-6f6d93481e1c',
+      'P':  '${base}images%2Fanimales%2FPajaro.jpg?alt=media&token=bb473960-9604-413d-8993-8732fd421344',
+      'R':  '${base}images%2Fnaturaleza%2FPiedra.jpg?alt=media&token=15a202ec-e461-4b6b-aa6f-dd99f6fb4e40',
+      'S':  '${base}images%2Fnaturaleza%2F%C3%81rbol.jpg?alt=media&token=d46ee95e-3881-4714-84b0-b2b37a6e6398',
+      'T':  '${base}images%2Fnaturaleza%2FFlor.jpg?alt=media&token=49b200e8-0833-498c-9c4d-fdf710401f85',
+      'W':  '${base}images%2Ffamilia%2FCasa.jpg?alt=media&token=bd6b7ebc-866f-45e6-b635-580a0091d122',
+      'Y':  '${base}images%2Fnaturaleza%2FAgua.jpg?alt=media&token=9fe52f30-adea-4606-afb7-b7cd15374299',
+    };
+
+    for (final e in letrasImg.entries) {
+      await db.rawUpdate(
+        'UPDATE items SET image_path = ? WHERE content_quechua = ? '
+            'AND lesson_id IN (SELECT id FROM lessons WHERE module_id = 25)',
+        [e.value, e.key],
+      );
+    }
+
+    print('✅ Migración v33 completada — letras CH/K/N/P/R/S/T/W/Y con imagen');
+  }
   Future<void> _populateAllModules(Database db) async {
     await _populateBloqueIntro(db); // M24 Vocales, M25 Abecedario
     await _populateBloqueA(db);     // M1 Pronombres, M2 Verbos, M3 Presente continuo
@@ -662,6 +1005,7 @@ class DatabaseHelper {
       'description': 'Las 3 vocales del Quechua Chanka: A, I, U',
       'icon': 'abc', 'level': 'basico', 'block': '0',
       'block_name': 'Introducción', 'order_index': 1,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FVocales%2Fportada%20vocales.jpg?alt=media&token=1b3d5e9b-ff3b-41a0-9f2b-72e43fb3e73a',
     });
     final lv = await db.insert('lessons', {
       'module_id': 24, 'title': 'Las 3 vocales del Quechua Chanka',
@@ -696,6 +1040,7 @@ class DatabaseHelper {
       'description': 'Las 18 letras del alfabeto Quechua Chanka (MINEDU)',
       'icon': 'sort_by_alpha', 'level': 'basico', 'block': '0',
       'block_name': 'Introducción', 'order_index': 2,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FVocales%2Fportada%20vocales.jpg?alt=media&token=1b3d5e9b-ff3b-41a0-9f2b-72e43fb3e73a',
     });
     final la = await db.insert('lessons', {
       'module_id': 25, 'title': 'Las 18 letras del Quechua Chanka',
@@ -754,6 +1099,7 @@ class DatabaseHelper {
       'description': 'Pronombres personales y verbo SER del Quechua Chanka',
       'icon': 'person', 'level': 'basico', 'block': 'A',
       'block_name': 'Fundamentos', 'order_index': 3,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPronombres%2Fportada.jpg?alt=media&token=50e3db33-1ba4-4623-9747-8f2388c2a009',
     });
     final l1 = await db.insert('lessons', {
       'module_id': 1, 'title': 'Yo, Tú, Él/Ella', 'title_quechua': 'Ñuqa, Qam, Pay',
@@ -819,6 +1165,7 @@ class DatabaseHelper {
       'description': 'Verbos comunes y conjugación en presente simple',
       'icon': 'directions_run', 'level': 'basico', 'block': 'A',
       'block_name': 'Fundamentos', 'order_index': 4,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fverbos%2Fportada.jpg?alt=media&token=34e3fcd6-3231-4b49-9a87-059e3bfccf1a',
     });
     final l4 = await db.insert('lessons', {
       'module_id': 2, 'title': 'Verbos esenciales', 'title_quechua': 'Llamkaykunap kallariy',
@@ -865,6 +1212,7 @@ class DatabaseHelper {
       'description': 'Acción en progreso: sufijo -chka',
       'icon': 'play_circle', 'level': 'intermedio', 'block': 'A',
       'block_name': 'Fundamentos', 'order_index': 10,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fpresente%20continuo%2Fportada.jpg?alt=media&token=95286276-001c-4338-b544-e3291ebb91b5',
     });
     final l6 = await db.insert('lessons', {
       'module_id': 3, 'title': 'Está haciendo: -chka', 'title_quechua': '-chkan ñiynin',
@@ -896,6 +1244,7 @@ class DatabaseHelper {
       'description': 'Colores del Quechua Chanka y su uso descriptivo',
       'icon': 'palette', 'level': 'basico', 'block': 'B',
       'block_name': 'Descripción y vocabulario', 'order_index': 5,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FColores%2Fportada.jpg?alt=media&token=86ac6679-f21c-4d5c-bd3c-85db66f539e2',
     });
     final l7 = await db.insert('lessons', {
       'module_id': 4, 'title': 'Los colores', 'title_quechua': 'Llinpikuna',
@@ -942,6 +1291,7 @@ class DatabaseHelper {
       'description': 'Animales y naturaleza con modelos 3D en Realidad Aumentada',
       'icon': 'pets', 'level': 'basico', 'block': 'B',
       'block_name': 'Descripción y vocabulario', 'order_index': 6,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fanimales%2Fportada.jpg?alt=media&token=65140295-1231-42cc-8306-19ed888716a8',
     });
     final l8 = await db.insert('lessons', {
       'module_id': 5, 'title': 'Animales andinos', 'title_quechua': 'Andiy uywakunakuna',
@@ -1016,6 +1366,7 @@ class DatabaseHelper {
       'description': 'Vestimenta, objetos culturales y vida andina con AR',
       'icon': 'family_restroom', 'level': 'basico', 'block': 'B',
       'block_name': 'Descripción y vocabulario', 'order_index': 7,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Ffamilia%2Fportada.jpg?alt=media&token=053f4f56-b889-4ee2-8b18-ef4896c41836',
     });
     final l10 = await db.insert('lessons', {
       'module_id': 6, 'title': 'Objetos y vestimenta andina', 'title_quechua': 'Andiy pachakuna',
@@ -1039,6 +1390,7 @@ class DatabaseHelper {
       'description': 'Tamaños, estados y descripciones en Quechua Chanka',
       'icon': 'tune', 'level': 'intermedio', 'block': 'B',
       'block_name': 'Descripción y vocabulario', 'order_index': 11,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fadjetivos%2Fportada.jpg?alt=media&token=e53838d3-a5d5-41ec-8cf7-4079822d3699',
     });
     final l11 = await db.insert('lessons', {
       'module_id': 7, 'title': 'Tamaños y estados', 'title_quechua': 'Hatun, uchuy, wira...',
@@ -1068,6 +1420,7 @@ class DatabaseHelper {
       'description': 'Sufijos posesivos: mi/tuyo/suyo en Quechua Chanka',
       'icon': 'key', 'level': 'intermedio', 'block': 'C',
       'block_name': 'Gramática clave', 'order_index': 12,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fposesion%2Fportada.jpg?alt=media&token=0324049a-1bb4-4696-805b-85e6bfced389',
     });
     final l12 = await db.insert('lessons', {
       'module_id': 8, 'title': 'Mi, tu, su — Sufijos posesivos', 'title_quechua': '-y, -yki, -n, -pa',
@@ -1091,6 +1444,7 @@ class DatabaseHelper {
       'description': 'Sufijos locativos: en, de, hacia, con',
       'icon': 'location_on', 'level': 'intermedio', 'block': 'C',
       'block_name': 'Gramática clave', 'order_index': 13,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FUbicaci%C3%B3n%2Fportada.jpg?alt=media&token=28d0abc3-c44d-4fc1-b26f-14094258ec89',
     });
     final l13 = await db.insert('lessons', {
       'module_id': 9, 'title': 'En, de, hacia — Sufijos locativos', 'title_quechua': '-pi, -manta, -man, -kama',
@@ -1114,6 +1468,7 @@ class DatabaseHelper {
       'description': 'Sufijos que forman nuevas palabras: -na, -yuq, -kuna, -mi',
       'icon': 'rule', 'level': 'intermedio', 'block': 'C',
       'block_name': 'Gramática clave', 'order_index': 14,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FFormaci%C3%B3n%20de%20palabras%2Fportada.jpg?alt=media&token=4b7ffdfb-6bf0-4984-b0c0-efaa26c4b184',
     });
     final l14 = await db.insert('lessons', {
       'module_id': 10, 'title': 'Sufijos formadores de palabras', 'title_quechua': '-na, -sqa, -yuq, -kuna',
@@ -1145,6 +1500,7 @@ class DatabaseHelper {
       'description': 'Del 1 al 19 en Quechua Chanka',
       'icon': 'pin', 'level': 'basico', 'block': 'D',
       'block_name': 'Números', 'order_index': 8,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fportada.jpg?alt=media&token=6028924e-0db5-420e-8520-b9465c8d5d2f',
     });
     final l15 = await db.insert('lessons', {
       'module_id': 11, 'title': 'Del 1 al 10', 'title_quechua': 'Huk - Chunka',
@@ -1187,6 +1543,7 @@ class DatabaseHelper {
       'description': 'Decenas, centenas y miles en Quechua Chanka',
       'icon': 'calculate', 'level': 'intermedio', 'block': 'D',
       'block_name': 'Números', 'order_index': 15,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fdel%2020%20al%2090%2Fportada-avanzado.jpg?alt=media&token=95c5b79b-6725-43a3-8657-1fd6a8d4965e',
     });
     // v29: teoría mejorada con ejemplos 22, 37, 48
     final l17 = await db.insert('lessons', {
@@ -1237,6 +1594,8 @@ class DatabaseHelper {
       'description': 'Posición, ubicación y direcciones en Quechua Chanka',
       'icon': 'place', 'level': 'intermedio', 'block': 'E',
       'block_name': 'Espacio y ubicación', 'order_index': 16,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2Fespacio%20y%20posici%C3%B3n%2Fportada.jpg?alt=media&token=b77ef194-a9ab-459e-adb4-f2389cbdd482',
+
     });
     final l19 = await db.insert('lessons', {
       'module_id': 13, 'title': 'Arriba, abajo, delante, detrás',
@@ -1261,6 +1620,7 @@ class DatabaseHelper {
       'description': 'Preguntas sobre ubicación y origen',
       'icon': 'help_outline', 'level': 'avanzado', 'block': 'E',
       'block_name': 'Espacio y ubicación', 'order_index': 23,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20de%20lugar%2Fportada.jpg?alt=media&token=4092dca3-f432-47b8-9a96-8f932d6e9b0b',
     });
     final l20 = await db.insert('lessons', {
       'module_id': 14, 'title': '¿Dónde? ¿De dónde? ¿Hacia dónde?',
@@ -1285,6 +1645,7 @@ class DatabaseHelper {
       'description': 'Pasado experimentado: sufijo -rqa',
       'icon': 'history', 'level': 'avanzado', 'block': 'F',
       'block_name': 'Tiempo verbal', 'order_index': 24,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FTiempo%20pasado%2Fportada.jpg?alt=media&token=bab75cd5-c949-4b34-b27f-add645e50770',
     });
     final l21 = await db.insert('lessons', {
       'module_id': 15, 'title': 'Pasado que viví: -rqa', 'title_quechua': '-rqa ñiynin',
@@ -1304,6 +1665,7 @@ class DatabaseHelper {
       'description': 'Futuro simple: -saq, -nqa',
       'icon': 'upcoming', 'level': 'avanzado', 'block': 'F',
       'block_name': 'Tiempo verbal', 'order_index': 25,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FTiempo%20futuro%2Fportada.jpg?alt=media&token=afc035f3-c8b6-4d04-ac26-ba4a89ef6bdf',
     });
     final l22 = await db.insert('lessons', {
       'module_id': 16, 'title': 'Futuro: -saq, -nqa', 'title_quechua': '-saq, -nqa ñiynin',
@@ -1327,6 +1689,7 @@ class DatabaseHelper {
       'description': 'Los días de la semana en Quechua Chanka',
       'icon': 'calendar_today', 'level': 'intermedio', 'block': 'G',
       'block_name': 'Tiempo cronológico', 'order_index': 17,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FDias%20y%20semanas%2Fportada.jpg?alt=media&token=55519d31-770f-4378-9f6f-ddaf00e6b997',
     });
     final l23 = await db.insert('lessons', {
       'module_id': 17, 'title': 'Días de la semana', 'title_quechua': 'Semana punchawkuna',
@@ -1348,6 +1711,7 @@ class DatabaseHelper {
       'description': 'Meses del año, expresiones temporales y cómo decir una fecha',
       'icon': 'date_range', 'level': 'intermedio', 'block': 'G',
       'block_name': 'Tiempo cronológico', 'order_index': 18,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FMeses%20y%20tiempo%2Fportada.jpg?alt=media&token=d4bfc7fd-8cd4-463f-9315-bcbcb6cb93e9',
     });
     final l24 = await db.insert('lessons', {
       'module_id': 18, 'title': 'Ayer, hoy, mañana', 'title_quechua': 'Qayna, kunan, paqarin',
@@ -1374,6 +1738,7 @@ class DatabaseHelper {
       'description': 'Emociones y estados de ánimo en Quechua Chanka',
       'icon': 'sentiment_satisfied', 'level': 'intermedio', 'block': 'H',
       'block_name': 'Conversación', 'order_index': 19,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FEstados%20de%20animo%2Fportada.jpg?alt=media&token=1d6da05d-e794-4bdc-9189-a066aa012fc2',
     });
     final l25 = await db.insert('lessons', {
       'module_id': 19, 'title': 'Cómo me siento', 'title_quechua': 'Imaynatan sonqoy kachkan',
@@ -1394,6 +1759,7 @@ class DatabaseHelper {
       'description': 'Saludos, despedidas y conversación básica',
       'icon': 'waving_hand', 'level': 'basico', 'block': 'H',
       'block_name': 'Conversación', 'order_index': 9,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FSaludos%20y%20Cortes%C3%ADa%2Fportada.jpg?alt=media&token=9825642b-d66c-479e-b0a0-3787416d3a7d',
     });
     final l26 = await db.insert('lessons', {
       'module_id': 20, 'title': 'Saludos del día', 'title_quechua': 'Napaykuykuna',
@@ -1433,6 +1799,7 @@ class DatabaseHelper {
       'description': 'Expresiones emocionales e interjecciones quechuas',
       'icon': 'record_voice_over', 'level': 'intermedio', 'block': 'H',
       'block_name': 'Conversación', 'order_index': 20,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FInterjecciones%2Fportada.jpg?alt=media&token=eeb2b0b0-d470-4599-976f-b58879c48f3f',
     });
     final l27 = await db.insert('lessons', {
       'module_id': 21, 'title': '¡Expresiones quechuas!',
@@ -1463,6 +1830,7 @@ class DatabaseHelper {
       'description': 'Palabras interrogativas fundamentales del Quechua Chanka',
       'icon': 'quiz', 'level': 'intermedio', 'block': 'I',
       'block_name': 'Sistema de preguntas', 'order_index': 21,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPreguntas%20basicas%2Fportada.jpg?alt=media&token=a847e8e3-e046-4389-83e6-fd24d1b43c1f',
     });
     final l28 = await db.insert('lessons', {
       'module_id': 22, 'title': 'Las preguntas fundamentales',
@@ -1484,6 +1852,7 @@ class DatabaseHelper {
       'description': 'Preguntas de modo y construcciones con Imayna',
       'icon': 'help', 'level': 'avanzado', 'block': 'I',
       'block_name': 'Sistema de preguntas', 'order_index': 26,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FImayna-como%2Fportada.jpg?alt=media&token=e956b6de-56df-4eea-9479-9d578cefa0ee',
     });
     final l29 = await db.insert('lessons', {
       'module_id': 23, 'title': '¿Cómo? — Construyendo descripciones',
@@ -1511,6 +1880,7 @@ class DatabaseHelper {
       'description': '¡Ya hablas quechua! Y cómo el quechua abraza el mundo moderno',
       'icon': 'translate', 'level': 'intermedio', 'block': 'C',
       'block_name': 'Gramática clave', 'order_index': 22,
+      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FPalabras%20prestadas%2Fportada.jpg?alt=media&token=46073a06-c388-40f9-bedd-cd36ec1e548f',
     });
     final l1 = await db.insert('lessons', {
       'module_id': 26, 'title': '¡Ya hablas quechua sin saberlo!',

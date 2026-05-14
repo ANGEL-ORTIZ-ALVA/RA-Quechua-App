@@ -7,6 +7,7 @@ class ModuleModel {
   final String description;
   final String icon;
   final int orderIndex;
+  final String imagePath;
 
   // Estructura pedagógica lingüística
   final String level;      // 'basico' | 'intermedio' | 'avanzado'
@@ -23,6 +24,7 @@ class ModuleModel {
     this.level = 'basico',
     this.block = 'A',
     this.blockName = '',
+    this.imagePath = '',
   });
 
   factory ModuleModel.fromMap(Map<String, dynamic> map) {
@@ -36,6 +38,7 @@ class ModuleModel {
       level: map['level'] as String? ?? 'basico',
       block: map['block'] as String? ?? 'A',
       blockName: map['block_name'] as String? ?? '',
+      imagePath: map['image_path'] as String? ?? '',
     );
   }
 
@@ -50,6 +53,7 @@ class ModuleModel {
       'level': level,
       'block': block,
       'block_name': blockName,
+      'image_path': imagePath,
     };
   }
 

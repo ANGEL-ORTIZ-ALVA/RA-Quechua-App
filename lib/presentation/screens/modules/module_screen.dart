@@ -159,101 +159,124 @@ class _ModuleScreenState extends State<ModuleScreen> {
 
   // ─── HEADER CON PROGRESO ───
   Widget _buildHeader(bool isDark) {
-    // v31 FIX: maxStars depende de si el módulo tiene evaluación disponible.
-    // Para módulos sin evaluación (Vocales, Abecedario): max = lecciones × 2.
-    // El totalStars se capa al máximo para evitar mostrar "3/2".
     final maxStars = _canEvaluate
         ? _lessons.length * 3
         : _lessons.length * 2;
-
     final rawStars = _lessonProgress.values
         .fold<int>(0, (sum, p) => sum + (p?.stars ?? 0));
-    final totalStars = min(rawStars, maxStars); // ← evita 3/2
-
+    final totalStars = min(rawStars, maxStars);
     final completed = _lessonProgress.values
         .where((p) => p?.isCompleted == true)
         .length;
+    final hasPortada = widget.module.imagePath.isNotEmpty;
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: _moduleColor,
         boxShadow: [
           BoxShadow(
               color: _moduleColor.withOpacity(0.3),
               blurRadius: 8,
-              offset: const Offset(0, 2))
+              offset: const Offset(0, 2)),
         ],
       ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(12)),
-                  child: Icon(AppColors.getModuleIcon(widget.module.icon),
-                      color: AppColors.textLight, size: 24),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+      child: Stack(
+        children: [
+
+          // ── Portada de fondo con tinte del módulo ──────────────
+          if (hasPortada)
+            Positioned.fill(
+              child: Image.network(
+                widget.module.imagePath,
+                fit: BoxFit.cover,
+                // El módulo tiñe la imagen con su color (70% opaco)
+                color: _moduleColor.withOpacity(0.70),
+                colorBlendMode: BlendMode.srcATop,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
+            ),
+
+          // ── Contenido del header ────────────────────────────────
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      Text('${_lessons.length} lecciones',
-                          style: AppTextStyles.h3
-                              .copyWith(color: AppColors.textLight)),
-                      Text(
-                        completed > 0
-                            ? '$completed/${_lessons.length} completadas'
-                            : 'Toca una lección para comenzar',
-                        style: AppTextStyles.bodySmall.copyWith(
-                            color: AppColors.textLight.withOpacity(0.9)),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.2),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(
+                          AppColors.getModuleIcon(widget.module.icon),
+                          color: AppColors.textLight,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${_lessons.length} lecciones',
+                              style: AppTextStyles.h3
+                                  .copyWith(color: AppColors.textLight),
+                            ),
+                            Text(
+                              completed > 0
+                                  ? '$completed/${_lessons.length} completadas'
+                                  : 'Toca una lección para comenzar',
+                              style: AppTextStyles.bodySmall.copyWith(
+                                  color: AppColors.textLight.withOpacity(0.9)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Column(
+                        children: [
+                          const Text('⭐', style: TextStyle(fontSize: 22)),
+                          Text(
+                            '$totalStars/$maxStars',
+                            style: AppTextStyles.bodySmall.copyWith(
+                                color: AppColors.textLight,
+                                fontWeight: FontWeight.bold),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ),
-                // Contador estrellas — capeado al máximo correcto
-                Column(
-                  children: [
-                    const Text('⭐', style: TextStyle(fontSize: 22)),
-                    Text('$totalStars/$maxStars',
-                        style: AppTextStyles.bodySmall.copyWith(
-                            color: AppColors.textLight,
-                            fontWeight: FontWeight.bold)),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(
-                value: _moduleCompletion,
-                backgroundColor: Colors.white.withOpacity(0.25),
-                valueColor:
-                const AlwaysStoppedAnimation<Color>(Colors.white),
-                minHeight: 8,
+                  const SizedBox(height: 14),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      value: _moduleCompletion,
+                      backgroundColor: Colors.white.withOpacity(0.25),
+                      valueColor:
+                      const AlwaysStoppedAnimation<Color>(Colors.white),
+                      minHeight: 8,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${(_moduleCompletion * 100).toInt()}% del módulo completado',
+                    style: AppTextStyles.bodySmall.copyWith(
+                        color: AppColors.textLight.withOpacity(0.85)),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 6),
-            Text(
-              '${(_moduleCompletion * 100).toInt()}% del módulo completado',
-              style: AppTextStyles.bodySmall
-                  .copyWith(color: AppColors.textLight.withOpacity(0.85)),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
-
   Widget _buildCompletedBanner(bool isDark) {
     return Container(
       width: double.infinity,

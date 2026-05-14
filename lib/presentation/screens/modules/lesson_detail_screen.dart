@@ -40,11 +40,9 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
   bool _isPlayingAudio = false;
   int _currentPage = 0;
 
-  // v30: total de ítems del módulo para saber si hay evaluación disponible
   int _moduleItemCount = 0;
   bool get _canEvaluate => _moduleItemCount >= 4;
 
-  // Total de páginas = 1 (teoría) + items + 1 (completado)
   int get _totalPages => _items.length + 2;
   bool get _isTheoryPage => _currentPage == 0;
   bool get _isCompletionPage => _currentPage == _totalPages - 1;
@@ -63,7 +61,6 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
     final db = DatabaseHelper.instance;
     final items = await db.getItemsByLesson(widget.lesson.id!);
     final moduleItems = await db.getItemsByModule(widget.module.id!);
-
     if (mounted) {
       setState(() {
         _items = items;
@@ -135,6 +132,52 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
     }
   }
 
+  // ─────────────────────────────────────────────────────────────
+  // WIDGET REUTILIZABLE: botón Escuchar
+  // Siempre visible — activo si hasAudio, deshabilitado si no.
+  // Muestra "Audio próximamente" cuando no hay grabación.
+  // ─────────────────────────────────────────────────────────────
+  Widget _audioButton({required bool hasAudio, String? audioUrl}) {
+    final bool playing = hasAudio && _isPlayingAudio;
+    return SizedBox(
+      width: double.infinity,
+      child: ElevatedButton.icon(
+        onPressed: hasAudio ? () => _playAudio(audioUrl) : null,
+        icon: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          child: Icon(
+            hasAudio
+                ? (playing ? Icons.stop_rounded : Icons.volume_up_rounded)
+                : Icons.volume_off_rounded,
+            key: ValueKey(hasAudio ? playing : 'off'),
+            size: 20,
+          ),
+        ),
+        label: Text(
+          hasAudio
+              ? (playing ? 'Detener' : 'Escuchar')
+              : 'Audio próximamente',
+        ),
+        style: ElevatedButton.styleFrom(
+          backgroundColor:
+          hasAudio ? (playing ? AppColors.error : _moduleColor) : null,
+          foregroundColor: AppColors.textLight,
+          disabledBackgroundColor:
+          Theme.of(context).brightness == Brightness.dark
+              ? Colors.grey.shade800
+              : Colors.grey.shade300,
+          disabledForegroundColor:
+          Theme.of(context).brightness == Brightness.dark
+              ? Colors.grey.shade500
+              : Colors.grey.shade600,
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          shape:
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -173,14 +216,14 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
               controller: _pageController,
               physics: const PageScrollPhysics(),
               onPageChanged: (i) {
-                // Detener audio al cambiar de página
                 if (_isPlayingAudio) _audioPlayer.stop();
                 setState(() => _currentPage = i);
               },
               itemCount: _totalPages,
               itemBuilder: (_, i) {
                 if (i == 0) return _buildTheoryPage(isDark);
-                if (i == _totalPages - 1) return _buildCompletionPage(isDark);
+                if (i == _totalPages - 1)
+                  return _buildCompletionPage(isDark);
                 return _buildItemPage(_items[i - 1], isDark);
               },
             ),
@@ -191,7 +234,6 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
     );
   }
 
-  // ─── BARRA DE PROGRESO ───
   PreferredSizeWidget _buildProgressBar() {
     return PreferredSize(
       preferredSize: const Size.fromHeight(6),
@@ -229,22 +271,16 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
   }
 
   // ─── PÁGINA 0: TEORÍA ───
-  // FIX: overflow texto — Card con width: double.infinity + Text con softWrap
   Widget _buildTheoryPage(bool isDark) {
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
-        24,
-        8,
-        24,
-        // FIX: padding inferior suficiente para no ocultar el último texto
-        // debajo de los botones de navegación (~76dp) + safe area
-        24 + MediaQuery.of(context).padding.bottom,
-      ),
+          24, 8, 24, 24 + MediaQuery.of(context).padding.bottom),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            padding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             decoration: BoxDecoration(
               color: _moduleColor.withOpacity(0.1),
               borderRadius: BorderRadius.circular(20),
@@ -259,7 +295,8 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
             const SizedBox(width: 4),
             Text('+${widget.lesson.xpReward} XP al completar',
                 style: AppTextStyles.bodySmall.copyWith(
-                    color: AppColors.secondary, fontWeight: FontWeight.w600)),
+                    color: AppColors.secondary,
+                    fontWeight: FontWeight.w600)),
           ]),
           const SizedBox(height: 20),
           Card(
@@ -268,8 +305,6 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
             shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16)),
             child: Container(
-              // FIX: forzar ancho completo para que el texto tenga toda la
-              // anchura disponible y no se corte horizontalmente
               width: double.infinity,
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
@@ -287,17 +322,18 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(children: [
-                    Icon(Icons.lightbulb_outline, color: _moduleColor, size: 22),
+                    Icon(Icons.lightbulb_outline,
+                        color: _moduleColor, size: 22),
                     const SizedBox(width: 8),
                     Text('Explicación',
                         style: AppTextStyles.h3.copyWith(
-                            color: isDark ? Colors.white : null, fontSize: 16)),
+                            color: isDark ? Colors.white : null,
+                            fontSize: 16)),
                   ]),
                   const SizedBox(height: 14),
-                  // FIX: cada línea de teoría con softWrap explícito
-                  // y overflow visible para no cortar texto largo
                   ...widget.lesson.theory.split('\n').map((line) {
-                    if (line.trim().isEmpty) return const SizedBox(height: 8);
+                    if (line.trim().isEmpty)
+                      return const SizedBox(height: 8);
                     if (line.trim().startsWith('•')) {
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 6),
@@ -321,8 +357,6 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                         ),
                       );
                     }
-                    // FIX: líneas normales envueltas en SizedBox con ancho
-                    // máximo para forzar el wrap horizontal
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child: Text(
@@ -330,8 +364,6 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                         style: AppTextStyles.bodyMedium.copyWith(
                             color: isDark ? Colors.white70 : null),
                         softWrap: true,
-                        // Sin maxLines → el texto ocupa todas las líneas
-                        // necesarias sin truncarse
                       ),
                     );
                   }),
@@ -343,7 +375,8 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
           Text(
             '👇 Desliza para ver los ${_items.length} items de esta lección',
             style: AppTextStyles.bodySmall.copyWith(
-                color: isDark ? Colors.white38 : AppColors.textSecondary,
+                color:
+                isDark ? Colors.white38 : AppColors.textSecondary,
                 fontStyle: FontStyle.italic),
             textAlign: TextAlign.center,
           ),
@@ -352,7 +385,7 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
     );
   }
 
-  // ─── PÁGINAS 1-N: ITEMS ───
+  // ─── PÁGINAS 1-N: ITEMS tipo word/phrase/etc ───
   Widget _buildItemPage(ItemModel item, bool isDark) {
     if (item.itemType == ItemType.rule) {
       return _buildRulePage(item, isDark);
@@ -385,7 +418,8 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                       height: 80,
                       color: _moduleColor.withOpacity(0.1),
                       child: Icon(Icons.image_outlined,
-                          size: 40, color: _moduleColor.withOpacity(0.4)),
+                          size: 40,
+                          color: _moduleColor.withOpacity(0.4)),
                     ),
                   ),
                 ),
@@ -427,11 +461,13 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                           fontStyle: FontStyle.italic),
                       textAlign: TextAlign.center),
                   const SizedBox(height: 16),
-                  Divider(color: isDark ? Colors.white12 : Colors.grey[200]),
+                  Divider(
+                      color: isDark ? Colors.white12 : Colors.grey[200]),
                   const SizedBox(height: 16),
                   Text(item.contentSpanish,
                       style: AppTextStyles.h3.copyWith(
-                          color: isDark ? Colors.white : null, fontSize: 18),
+                          color: isDark ? Colors.white : null,
+                          fontSize: 18),
                       textAlign: TextAlign.center),
                 ],
               ),
@@ -439,28 +475,13 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
           ),
 
           const SizedBox(height: 16),
+
+          // Botón audio — siempre visible, deshabilitado si no hay audio
           Row(children: [
             Expanded(
-              child: ElevatedButton.icon(
-                onPressed:
-                item.hasAudio ? () => _playAudio(item.audioPath) : null,
-                icon: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  child: Icon(
-                      _isPlayingAudio
-                          ? Icons.stop_rounded
-                          : Icons.volume_up_rounded,
-                      key: ValueKey(_isPlayingAudio)),
-                ),
-                label: Text(_isPlayingAudio ? 'Detener' : 'Escuchar'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor:
-                  _isPlayingAudio ? AppColors.error : _moduleColor,
-                  foregroundColor: AppColors.textLight,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                ),
+              child: _audioButton(
+                hasAudio: item.hasAudio,
+                audioUrl: item.audioPath,
               ),
             ),
             if (item.has3dModel) ...[
@@ -489,7 +510,8 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.accent,
                     foregroundColor: AppColors.textLight,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    padding:
+                    const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12)),
                   ),
@@ -503,9 +525,11 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: _moduleColor.withOpacity(isDark ? 0.12 : 0.07),
+                color:
+                _moduleColor.withOpacity(isDark ? 0.12 : 0.07),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: _moduleColor.withOpacity(0.2)),
+                border:
+                Border.all(color: _moduleColor.withOpacity(0.2)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -516,7 +540,8 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                     const SizedBox(width: 6),
                     Text('Ejemplo',
                         style: AppTextStyles.bodySmall.copyWith(
-                            color: _moduleColor, fontWeight: FontWeight.w600)),
+                            color: _moduleColor,
+                            fontWeight: FontWeight.w600)),
                   ]),
                   const SizedBox(height: 8),
                   Text(item.exampleQuechua ?? '',
@@ -540,13 +565,15 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppColors.info.withOpacity(isDark ? 0.12 : 0.07),
+                color: AppColors.info
+                    .withOpacity(isDark ? 0.12 : 0.07),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.info_outline, size: 16, color: AppColors.info),
+                  Icon(Icons.info_outline,
+                      size: 16, color: AppColors.info),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(item.note!,
@@ -564,16 +591,46 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
     );
   }
 
-  // ─── TARJETA PARA item_type = 'rule' ─────────────────────────────
-  // FIX: ahora incluye botón de audio cuando item.hasAudio == true.
-  // Vocales (A, I, U) y letras del Abecedario deben escucharse.
+  // ─── TARJETA PARA item_type = 'rule' ───
   Widget _buildRulePage(ItemModel item, bool isDark) {
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
           24, 8, 24, 24 + MediaQuery.of(context).padding.bottom),
       child: Column(
         children: [
-          // ── Card "Regla" ──────────────────────────────────────────
+
+          // ── Imagen PRIMERO (mismo orden que _buildItemPage) ──────
+          if (item.hasImage)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: SizedBox(
+                  height: 200,
+                  width: double.infinity,
+                  child: CachedNetworkImage(
+                    imageUrl: item.imagePath!,
+                    fit: BoxFit.cover,
+                    placeholder: (_, __) => Container(
+                      color: _moduleColor.withOpacity(0.1),
+                      child: Center(
+                          child: CircularProgressIndicator(
+                              valueColor:
+                              AlwaysStoppedAnimation(_moduleColor))),
+                    ),
+                    errorWidget: (_, __, ___) => Container(
+                      height: 80,
+                      color: _moduleColor.withOpacity(0.1),
+                      child: Icon(Icons.image_outlined,
+                          size: 40,
+                          color: _moduleColor.withOpacity(0.4)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+          // ── Tarjeta de contenido ─────────────────────────────────
           Card(
             elevation: 4,
             color: isDark ? Theme.of(context).cardColor : null,
@@ -610,8 +667,8 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                   ),
                   const SizedBox(height: 20),
                   Text(item.contentQuechua,
-                      style: AppTextStyles.h1.copyWith(
-                          color: _moduleColor, fontSize: 32),
+                      style: AppTextStyles.h1
+                          .copyWith(color: _moduleColor, fontSize: 32),
                       textAlign: TextAlign.center),
                   const SizedBox(height: 8),
                   if (item.phonetic.isNotEmpty)
@@ -623,80 +680,28 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                             fontStyle: FontStyle.italic),
                         textAlign: TextAlign.center),
                   const SizedBox(height: 16),
-                  Divider(color: isDark ? Colors.white12 : Colors.grey[200]),
+                  Divider(
+                      color: isDark ? Colors.white12 : Colors.grey[200]),
                   const SizedBox(height: 16),
                   Text(item.contentSpanish,
                       style: AppTextStyles.h3.copyWith(
-                          color: isDark ? Colors.white : null, fontSize: 18),
+                          color: isDark ? Colors.white : null,
+                          fontSize: 18),
                       textAlign: TextAlign.center),
                 ],
               ),
             ),
           ),
 
-          // ── AUDIO — visible si el ítem tiene audioPath ────────────
-          // Esto cubre Vocales (A, I, U), letras del Abecedario y
-          // cualquier regla gramatical con pronunciación grabada.
-          if (item.hasAudio) ...[
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () => _playAudio(item.audioPath),
-                icon: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  child: Icon(
-                    _isPlayingAudio
-                        ? Icons.stop_rounded
-                        : Icons.volume_up_rounded,
-                    key: ValueKey(_isPlayingAudio),
-                  ),
-                ),
-                label: Text(_isPlayingAudio ? 'Detener' : 'Escuchar'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor:
-                  _isPlayingAudio ? AppColors.error : _moduleColor,
-                  foregroundColor: AppColors.textLight,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                ),
-              ),
-            ),
-          ],
+          const SizedBox(height: 16),
 
-          // ── Imagen representativa (si existe) ─────────────────────
-          // Para vocales/abecedario: imagen del ejemplo concreto.
-          // Ej. A → foto de "Allqu" (perro), CH → foto de "Chuklla" (choza)
-          if (item.hasImage) ...[
-            const SizedBox(height: 16),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: SizedBox(
-                height: 200,
-                width: double.infinity,
-                child: CachedNetworkImage(
-                  imageUrl: item.imagePath!,
-                  fit: BoxFit.cover,
-                  placeholder: (_, __) => Container(
-                    color: _moduleColor.withOpacity(0.1),
-                    child: Center(
-                        child: CircularProgressIndicator(
-                            valueColor:
-                            AlwaysStoppedAnimation(_moduleColor))),
-                  ),
-                  errorWidget: (_, __, ___) => Container(
-                    height: 80,
-                    color: _moduleColor.withOpacity(0.1),
-                    child: Icon(Icons.image_outlined,
-                        size: 40, color: _moduleColor.withOpacity(0.4)),
-                  ),
-                ),
-              ),
-            ),
-          ],
+          // ── Botón audio ──────────────────────────────────────────
+          _audioButton(
+            hasAudio: item.hasAudio,
+            audioUrl: item.audioPath,
+          ),
 
-          // ── Ejemplo ───────────────────────────────────────────────
+          // ── Ejemplo ──────────────────────────────────────────────
           if (item.hasExample) ...[
             const SizedBox(height: 16),
             Container(
@@ -715,7 +720,8 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                     const SizedBox(width: 6),
                     Text('Ejemplo',
                         style: AppTextStyles.bodySmall.copyWith(
-                            color: _moduleColor, fontWeight: FontWeight.w600)),
+                            color: _moduleColor,
+                            fontWeight: FontWeight.w600)),
                   ]),
                   const SizedBox(height: 8),
                   Text(item.exampleQuechua ?? '',
@@ -734,7 +740,7 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
             ),
           ],
 
-          // ── Nota informativa ──────────────────────────────────────
+          // ── Nota ─────────────────────────────────────────────────
           if (item.note != null && item.note!.isNotEmpty) ...[
             const SizedBox(height: 12),
             Container(
@@ -743,7 +749,8 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                 color: AppColors.info.withOpacity(isDark ? 0.15 : 0.08),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                    color: AppColors.info.withOpacity(isDark ? 0.3 : 0.2)),
+                    color:
+                    AppColors.info.withOpacity(isDark ? 0.3 : 0.2)),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -768,7 +775,6 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
       ),
     );
   }
-
   // ─── PÁGINA FINAL: COMPLETADO ───
   Widget _buildCompletionPage(bool isDark) {
     final starsText = _canEvaluate ? '⭐⭐☆' : '⭐⭐⭐';
@@ -786,7 +792,8 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
               width: 120,
               height: 120,
               decoration: BoxDecoration(
-                color: AppColors.success.withOpacity(isDark ? 0.2 : 0.1),
+                color: AppColors.success
+                    .withOpacity(isDark ? 0.2 : 0.1),
                 shape: BoxShape.circle,
               ),
               child: const Center(
@@ -795,28 +802,30 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
             ),
             const SizedBox(height: 24),
             Text('¡Lección completada!',
-                style: AppTextStyles.h2.copyWith(
-                    color: isDark ? Colors.white : null),
+                style: AppTextStyles.h2
+                    .copyWith(color: isDark ? Colors.white : null),
                 textAlign: TextAlign.center),
             const SizedBox(height: 12),
             Text(widget.lesson.title,
-                style: AppTextStyles.h3.copyWith(
-                    color: _moduleColor, fontSize: 18),
+                style: AppTextStyles.h3
+                    .copyWith(color: _moduleColor, fontSize: 18),
                 textAlign: TextAlign.center),
             const SizedBox(height: 24),
             Container(
-              padding:
-              const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 24, vertical: 12),
               decoration: BoxDecoration(
-                color: AppColors.secondary.withOpacity(isDark ? 0.2 : 0.1),
+                color: AppColors.secondary
+                    .withOpacity(isDark ? 0.2 : 0.1),
                 borderRadius: BorderRadius.circular(20),
-                border:
-                Border.all(color: AppColors.secondary.withOpacity(0.4)),
+                border: Border.all(
+                    color: AppColors.secondary.withOpacity(0.4)),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.bolt, color: AppColors.secondary, size: 22),
+                  const Icon(Icons.bolt,
+                      color: AppColors.secondary, size: 22),
                   const SizedBox(width: 6),
                   Text('+${widget.lesson.xpReward} XP ganados',
                       style: AppTextStyles.bodyLarge.copyWith(
@@ -830,8 +839,9 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
             const SizedBox(height: 8),
             Text(starsMessage,
                 style: AppTextStyles.bodySmall.copyWith(
-                    color:
-                    isDark ? Colors.white54 : AppColors.textSecondary),
+                    color: isDark
+                        ? Colors.white54
+                        : AppColors.textSecondary),
                 textAlign: TextAlign.center),
           ],
         ),
@@ -848,7 +858,8 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
         color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withOpacity(isDark ? 0.3 : 0.08),
+              color:
+              Colors.black.withOpacity(isDark ? 0.3 : 0.08),
               blurRadius: 8,
               offset: const Offset(0, -2))
         ],
@@ -899,8 +910,9 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                 style: AppTextStyles.button,
               ),
               style: ElevatedButton.styleFrom(
-                backgroundColor:
-                _isCompletionPage ? AppColors.success : _moduleColor,
+                backgroundColor: _isCompletionPage
+                    ? AppColors.success
+                    : _moduleColor,
                 foregroundColor: AppColors.textLight,
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12)),
