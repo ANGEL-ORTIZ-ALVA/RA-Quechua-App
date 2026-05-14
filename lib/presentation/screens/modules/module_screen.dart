@@ -190,6 +190,7 @@ class _ModuleScreenState extends State<ModuleScreen> {
               child: Image.network(
                 widget.module.imagePath,
                 fit: BoxFit.cover,
+                alignment: Alignment.center,
                 // El módulo tiñe la imagen con su color (70% opaco)
                 color: _moduleColor.withOpacity(0.70),
                 colorBlendMode: BlendMode.srcATop,

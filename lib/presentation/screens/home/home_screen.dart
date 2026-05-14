@@ -643,6 +643,7 @@ class _HomeTabState extends State<_HomeTab> {
                       Image.network(
                         module.imagePath,
                         fit: BoxFit.cover,
+                        alignment: Alignment.center,
                         errorBuilder: (_, __, ___) => Container(
                           color: mc.withOpacity(0.2),
                           child: Icon(

@@ -26,7 +26,7 @@ class DatabaseHelper {
     final path = join(dbPath, filePath);
     return await openDatabase(
       path,
-      version: 33,
+      version: 34,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -149,6 +149,8 @@ class DatabaseHelper {
     ''');
 
     await _populateAllModules(db);
+    await _applyItemImages(db); // ← nuevo
+    await _migrateV33(db);
   }
 
   // ================================================================
@@ -671,7 +673,10 @@ class DatabaseHelper {
       await db.rawUpdate(
           'UPDATE modules SET image_path = ? WHERE id = ?', [e.value, e.key]);
     }
-
+    await _applyItemImages(db); // ← solo la llamada, sin consts aquí
+    print('✅ Migración v32 completada');
+  }
+  Future<void> _applyItemImages(Database db) async {
     // 3. Imágenes de ítems ──────────────────────────────────────────
     // Vocales
     const vA = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FVocales%2FA.jpg?alt=media&token=c7c47eb7-6715-41fd-9b9e-d7c926a2e783';
@@ -819,7 +824,6 @@ class DatabaseHelper {
     const n1000 ='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fcentenas%20y%20miles%2F1000.jpg?alt=media&token=126357d7-12c5-431b-ad76-11973daba6d3';
     const n2000 ='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fcentenas%20y%20miles%2F2000.jpg?alt=media&token=34f55338-c8bb-4dd5-934c-0013d6707ba8';
     const n10000='https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FNumeros%2FBasicos%2Fcentenas%20y%20miles%2F10000.jpg?alt=media&token=df891f31-8ad7-4758-9c65-7776806e1af9';
-
     // Helper con constraint de módulo (evita colisiones entre módulos)
     Future<void> updM(String cq, String url, int mid) => db.rawUpdate(
         'UPDATE items SET image_path = ? WHERE content_quechua = ? '
@@ -975,6 +979,28 @@ class DatabaseHelper {
     }
 
     print('✅ Migración v33 completada — letras CH/K/N/P/R/S/T/W/Y con imagen');
+  }
+  Future<void> _migrateV34(Database db) async {
+    print('🔄 Migración v33→v34: portadas faltantes M4/M5/M6/M10/M20...');
+
+    const base = 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/';
+
+    final portadasFaltantes = <int, String>{
+      4:  '${base}images%2FColores%2Fportada.jpg?alt=media&token=86ac6679-f21c-4d5c-bd3c-85db66f539e2',
+      5:  '${base}images%2Fanimales%2Fportada.jpg?alt=media&token=65140295-1231-42cc-8306-19ed888716a8',
+      6:  '${base}images%2Ffamilia%2Fportada.jpg?alt=media&token=053f4f56-b889-4ee2-8b18-ef4896c41836',
+      10: '${base}images%2FFormaci%C3%B3n%20de%20palabras%2Fportada.jpg?alt=media&token=4b7ffdfb-6bf0-4984-b0c0-efaa26c4b184',
+      20: '${base}images%2FSaludos%20y%20Cortes%C3%ADa%2Fportada.jpg?alt=media&token=9825642b-d66c-479e-b0a0-3787416d3a7d',
+    };
+
+    for (final e in portadasFaltantes.entries) {
+      await db.rawUpdate(
+        'UPDATE modules SET image_path = ? WHERE id = ? AND (image_path IS NULL OR image_path = ?)',
+        [e.value, e.key, ''],
+      );
+    }
+
+    print('✅ Migración v34 completada — portadas M4/M5/M6/M10/M20 corregidas');
   }
   Future<void> _populateAllModules(Database db) async {
     await _populateBloqueIntro(db); // M24 Vocales, M25 Abecedario
