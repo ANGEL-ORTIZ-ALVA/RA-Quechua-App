@@ -6,7 +6,7 @@ import '../../../core/utils/achievements_helper.dart';
 import '../../../data/datasources/database_helper.dart';
 
 class ProfileScreen extends StatefulWidget {
-  final VoidCallback? onBirthdayChanged;
+  final Function(String)? onBirthdayChanged;
 
   const ProfileScreen({super.key, this.onBirthdayChanged});
 
@@ -65,7 +65,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     await prefs.setString('user_birthday', dateStr);
     setState(() => _birthday = dateStr);
     _showSnackBar('Fecha de nacimiento guardada', AppColors.success);
-    widget.onBirthdayChanged?.call();
+    widget.onBirthdayChanged?.call(dateStr);
   }
 
   Future<void> _resetProgress() async {

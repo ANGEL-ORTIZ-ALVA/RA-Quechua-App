@@ -281,9 +281,10 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
     try {
       final items = await DatabaseHelper.instance.getItemsByModule(widget.module.id!);
 
-      // Filtrar ítems usables (no reglas puras de alfabeto/vocales)
-      final usableItems = items.where((i) => i.itemType != ItemType.rule).toList();
-
+      // Si el módulo tiene ítems de tipo 'rule' como vocabulario principal
+      // (Abecedario, Vocales), incluirlos todos
+      var usableItems = items.where((i) => i.itemType != ItemType.rule).toList();
+      if (usableItems.length < 4) usableItems = items.toList();
       if (usableItems.length < 4) {
         _showError('El módulo necesita al menos 4 items para evaluación');
         return;
@@ -736,7 +737,7 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
                     color: _moduleColor, fontWeight: FontWeight.w600, fontSize: 11)),
           ),
           const SizedBox(height: 16),
-          Text(question.typeLabel,
+          Text(_buildQuestionLabel(question),
               style: AppTextStyles.bodyLarge.copyWith(
                   color: isDark ? Colors.white60 : AppColors.textSecondary),
               textAlign: TextAlign.center),
@@ -745,6 +746,45 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
         ]),
       ),
     );
+  }
+  String _buildQuestionLabel(QuestionModel q) {
+    final item = q.correctWord;
+    switch (q.type) {
+      case QuestionType.spanishToQuechua:
+      case QuestionType.fillInBlank:
+        switch (item.itemType) {
+          case ItemType.suffix:
+            return '¿Cuál es la terminación verbal para "${item.contentSpanish}"?';
+          case ItemType.conjugation:
+            return '¿Cómo se conjuga "${item.contentSpanish}"?';
+          case ItemType.number:
+            return '¿Cómo se dice ${item.contentSpanish} en quechua?';
+          case ItemType.rule:
+            return '¿A qué letra corresponde esta pronunciación?';
+          default:
+            return '¿Cómo se dice "${item.contentSpanish}" en quechua?';
+        }
+      case QuestionType.quechuaToSpanish:
+        switch (item.itemType) {
+          case ItemType.suffix:
+            return '¿Qué persona verbal indica la terminación "${item.contentQuechua}"?';
+          case ItemType.number:
+            return '¿Qué número es "${item.contentQuechua}" en español?';
+          case ItemType.rule:
+            return '¿Cómo se pronuncia la letra "${item.contentQuechua}"?';
+          default:
+            return '¿Qué significa "${item.contentQuechua}"?';
+        }
+      case QuestionType.audioToSpanish:
+        return '¿Qué palabra estás escuchando?';
+      case QuestionType.imageToQuechua:
+        if (item.itemType == ItemType.rule) {
+          return '¿Con qué letra empieza esta palabra en quechua?';
+        }
+        return '¿Cómo se llama esto en quechua?';
+      case QuestionType.scramble:
+        return '¿Cómo se escribe en quechua?';
+    }
   }
 
   Widget _buildPrompt(QuestionModel question, bool isDark) {
@@ -824,6 +864,34 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
     }
 
     if (question.type == QuestionType.spanishToQuechua) {
+      // Letras del Abecedario: mostrar fonética en lugar de "Letra X"
+      if (item.itemType == ItemType.rule && item.phonetic.isNotEmpty) {
+        return Column(
+          children: [
+            Text(
+              item.phonetic,
+              style: AppTextStyles.bodyLarge.copyWith(
+                color: _moduleColor,
+                fontSize: 18,
+                fontStyle: FontStyle.italic,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            if (item.hasExample) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Ej: ${item.exampleQuechua} — ${item.exampleSpanish}',
+                style: AppTextStyles.bodySmall.copyWith(
+                  color: isDark ? Colors.white54 : AppColors.textSecondary,
+                  fontStyle: FontStyle.italic,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ],
+        );
+      }
+      // Resto normal (palabras, frases, etc.)
       return Text(item.contentSpanish,
           style: AppTextStyles.h1.copyWith(color: _moduleColor, fontSize: 32),
           textAlign: TextAlign.center);

@@ -16,7 +16,7 @@ class MainNavigation extends StatefulWidget {
 class _MainNavigationState extends State<MainNavigation> {
   int _currentIndex = 0;
   bool _isBirthday = false;
-  bool _bannerDismissed = false; // Para que el X funcione sin bloquear futuros checks
+  bool _bannerDismissed = false;
   String _userName = '';
 
   late final List<Widget> _screens;
@@ -32,43 +32,46 @@ class _MainNavigationState extends State<MainNavigation> {
     _checkBirthday();
   }
 
-  /// Llamado cuando el usuario cambia su fecha de nacimiento en Perfil
-  void _onBirthdayChanged() {
-    _bannerDismissed = false; // Resetear el dismiss porque la fecha cambió
-    _checkBirthday();
+  /// Llamado cuando el usuario cambia su fecha — recibe la nueva fecha directamente
+  void _onBirthdayChanged(String newBirthdayStr) {
+    // Calcular directamente sin leer SharedPreferences: sin delays, sin race conditions
+    final parts = newBirthdayStr.split('-');
+    bool isToday = false;
+    if (parts.length == 3) {
+      try {
+        final month = int.parse(parts[1]);
+        final day   = int.parse(parts[2]);
+        final now   = DateTime.now();
+        isToday = now.month == month && now.day == day;
+      } catch (_) {}
+    }
+    setState(() {
+      _isBirthday = isToday;
+      _bannerDismissed = !isToday;
+    });
   }
 
-  // ─── VERIFICAR CUMPLEAÑOS ───
+  // ─── VERIFICAR CUMPLEAÑOS (solo en inicio de app y cambio de pestaña) ───
   Future<void> _checkBirthday() async {
     final prefs = await SharedPreferences.getInstance();
     final birthdayStr = prefs.getString('user_birthday') ?? '';
     final name = prefs.getString('user_name') ?? 'Usuario';
 
     if (birthdayStr.isEmpty || birthdayStr.length < 10) {
-      if (mounted) {
-        setState(() {
-          _isBirthday = false;
-          _userName = name;
-        });
-      }
+      if (mounted) setState(() { _isBirthday = false; _userName = name; });
       return;
     }
 
     try {
       final parts = birthdayStr.split('-');
       if (parts.length != 3) {
-        if (mounted) {
-          setState(() {
-            _isBirthday = false;
-            _userName = name;
-          });
-        }
+        if (mounted) setState(() { _isBirthday = false; _userName = name; });
         return;
       }
 
       final month = int.parse(parts[1]);
-      final day = int.parse(parts[2]);
-      final now = DateTime.now();
+      final day   = int.parse(parts[2]);
+      final now   = DateTime.now();
       final isToday = now.month == month && now.day == day;
 
       if (mounted) {
@@ -78,12 +81,7 @@ class _MainNavigationState extends State<MainNavigation> {
         });
       }
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _isBirthday = false;
-          _userName = name;
-        });
-      }
+      if (mounted) setState(() { _isBirthday = false; _userName = name; });
     }
   }
 
@@ -179,8 +177,7 @@ class _MainNavigationState extends State<MainNavigation> {
                 Text(
                   '¡Kusikuy punchawniykipi, $firstName!',
                   style: AppTextStyles.bodyMedium.copyWith(
-                    color:
-                    isDark ? Colors.orange[200] : const Color(0xFFE65100),
+                    color: isDark ? Colors.orange[200] : const Color(0xFFE65100),
                     fontWeight: FontWeight.bold,
                     fontSize: 14,
                   ),
@@ -191,8 +188,7 @@ class _MainNavigationState extends State<MainNavigation> {
                 Text(
                   '¡Feliz cumpleaños! 🎉',
                   style: AppTextStyles.bodySmall.copyWith(
-                    color:
-                    isDark ? Colors.orange[100] : const Color(0xFFBF360C),
+                    color: isDark ? Colors.orange[100] : const Color(0xFFBF360C),
                     fontSize: 12,
                   ),
                 ),
@@ -203,7 +199,7 @@ class _MainNavigationState extends State<MainNavigation> {
             onPressed: () {
               setState(() {
                 _isBirthday = false;
-                _bannerDismissed = true; // No mostrar hasta que cambie la fecha
+                _bannerDismissed = true;
               });
             },
             icon: Icon(

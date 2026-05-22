@@ -9,16 +9,6 @@ import '../modules/module_screen.dart';
 import '../profile/profile_screen.dart';
 import '../stats/stats_screen.dart';
 
-// ─── NIVELES PEDAGÓGICOS (v26) ───────────────────────────────────
-// Qallariq  (Básico)     : M24 Vocales, M25 Abecedario, M1-M2,
-//                          M4-M6, M11, M20
-// Yachaq    (Intermedio) : M3, M7-M10, M12-M13, M17-M19,
-//                          M21-M22, M26
-// Hamawt'a  (Avanzado)   : M14-M16, M23
-// Desbloqueo progresivo  : Intermedio requiere ≥70% Básico
-//                          Avanzado  requiere ≥70% Intermedio
-// ─────────────────────────────────────────────────────────────────
-
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -59,15 +49,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _checkBirthday(SharedPreferences prefs) {
     final birthday = prefs.getString('user_birthday') ?? '';
-    if (birthday.isEmpty) return;
+    if (birthday.isEmpty) {
+      setState(() => _isBirthday = false);
+      return;
+    }
     final now = DateTime.now();
     final parts = birthday.split('-');
     if (parts.length == 3) {
       final month = int.tryParse(parts[1]) ?? 0;
-      final day = int.tryParse(parts[2]) ?? 0;
-      if (month == now.month && day == now.day) {
-        setState(() => _isBirthday = true);
-      }
+      final day   = int.tryParse(parts[2]) ?? 0;
+      setState(() => _isBirthday = month == now.month && day == now.day);
+    } else {
+      setState(() => _isBirthday = false);
     }
   }
 
@@ -103,7 +96,21 @@ class _HomeScreenState extends State<HomeScreen> {
             spanishGreeting: _spanishGreeting,
           ),
           const StatsScreen(),
-          ProfileScreen(onBirthdayChanged: _loadUserData),
+          ProfileScreen(
+            onBirthdayChanged: (newDate) {
+              // Actualizar banner inmediatamente sin leer SharedPreferences
+              final parts = newDate.split('-');
+              if (parts.length == 3) {
+                final month = int.tryParse(parts[1]) ?? 0;
+                final day   = int.tryParse(parts[2]) ?? 0;
+                final now   = DateTime.now();
+                setState(() => _isBirthday = month == now.month && day == now.day);
+              } else {
+                setState(() => _isBirthday = false);
+              }
+              _loadUserData(); // Recargar nombre, avatar, XP
+            },
+          ),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -132,7 +139,7 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 // ================================================================
-// TAB PRINCIPAL — Tres niveles: Básico · Intermedio · Avanzado
+// TAB PRINCIPAL
 // ================================================================
 class _HomeTab extends StatefulWidget {
   final String userName;
@@ -163,11 +170,9 @@ class _HomeTabState extends State<_HomeTab> {
   Map<int, double> _moduleProgress = {};
   int _localXP = 0;
 
-  // Porcentaje de completado por nivel (0-100)
   double _basicoCompletion = 0;
   double _intermedioCompletion = 0;
 
-  // Desbloqueo: 70% del nivel anterior
   bool get _isIntermedioUnlocked => _basicoCompletion >= 70;
   bool get _isAvanzadoUnlocked => _intermedioCompletion >= 70;
 
@@ -215,7 +220,6 @@ class _HomeTabState extends State<_HomeTab> {
           .getModuleCompletionPercentage(1, m.id!);
     }
 
-    // Calcular completado por nivel
     double calcLevelCompletion(String level) {
       final lvMods = modules.where((m) => m.level == level).toList();
       if (lvMods.isEmpty) return 0;
@@ -242,20 +246,15 @@ class _HomeTabState extends State<_HomeTab> {
     for (final m in _modules) {
       map.putIfAbsent(m.level, () => []).add(m);
     }
-    // Sort each level by order_index
     for (final key in map.keys) {
       map[key]!.sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
     }
     return map;
   }
 
-  // ─── UTILIDAD: color del módulo legible en dark mode ───────────
-  // Aclara el color del módulo si su luminancia es muy baja, evitando
-  // que los subtítulos Quechua sean ilegibles sobre fondos oscuros.
   Color _readableModuleColor(Color mc, bool isDark) {
     if (!isDark) return mc;
     final hsl = HSLColor.fromColor(mc);
-    // Garantiza luminancia mínima de 0.60 en dark mode
     if (hsl.lightness < 0.60) {
       return hsl.withLightness(0.72).toColor();
     }
@@ -283,7 +282,6 @@ class _HomeTabState extends State<_HomeTab> {
     );
   }
 
-  // ─── HEADER ───
   Widget _buildHeader(bool isDark) {
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 56, 20, 24),
@@ -304,8 +302,8 @@ class _HomeTabState extends State<_HomeTab> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(widget.quechuaGreeting,
-                        style: AppTextStyles.h3
-                            .copyWith(color: AppColors.textLight, fontSize: 16)),
+                        style: AppTextStyles.h3.copyWith(
+                            color: AppColors.textLight, fontSize: 16)),
                     const SizedBox(height: 2),
                     Text(widget.spanishGreeting,
                         style: AppTextStyles.bodySmall.copyWith(
@@ -342,7 +340,6 @@ class _HomeTabState extends State<_HomeTab> {
             _chip(Icons.bolt, '$_localXP XP', Colors.white),
           ]),
           const SizedBox(height: 16),
-          // Mini barra de progreso general
           _buildOverallProgress(isDark),
         ],
       ),
@@ -374,8 +371,7 @@ class _HomeTabState extends State<_HomeTab> {
           child: LinearProgressIndicator(
             value: overallPct,
             backgroundColor: Colors.white.withOpacity(0.2),
-            valueColor:
-            const AlwaysStoppedAnimation<Color>(Colors.white),
+            valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
             minHeight: 7,
           ),
         ),
@@ -432,7 +428,6 @@ class _HomeTabState extends State<_HomeTab> {
     );
   }
 
-  // ─── SECCIONES POR NIVEL ───
   List<Widget> _buildLevelSections(bool isDark) {
     final byLevel = _modulesByLevel;
     return _levelConfig.map((cfg) {
@@ -459,7 +454,8 @@ class _HomeTabState extends State<_HomeTab> {
     if (level == 'avanzado') {
       final mods = _modules.where((m) => m.level == 'avanzado').toList();
       if (mods.isEmpty) return 0;
-      return mods.fold<double>(0, (s, m) => s + (_moduleProgress[m.id] ?? 0)) /
+      return mods.fold<double>(
+          0, (s, m) => s + (_moduleProgress[m.id] ?? 0)) /
           mods.length;
     }
     return 0;
@@ -484,7 +480,6 @@ class _HomeTabState extends State<_HomeTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // ─ Cabecera del nivel ─
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -537,7 +532,9 @@ class _HomeTabState extends State<_HomeTab> {
                         Text(subtitle,
                             style: AppTextStyles.bodySmall.copyWith(
                                 color: isUnlocked
-                                    ? (isDark ? Colors.white54 : AppColors.textSecondary)
+                                    ? (isDark
+                                    ? Colors.white54
+                                    : AppColors.textSecondary)
                                     : Colors.grey.shade400)),
                       ],
                     ),
@@ -556,7 +553,8 @@ class _HomeTabState extends State<_HomeTab> {
                     borderRadius: BorderRadius.circular(4),
                     child: LinearProgressIndicator(
                       value: levelPct / 100,
-                      backgroundColor: color.withOpacity(isDark ? 0.15 : 0.12),
+                      backgroundColor:
+                      color.withOpacity(isDark ? 0.15 : 0.12),
                       valueColor: AlwaysStoppedAnimation<Color>(color),
                       minHeight: 5,
                     ),
@@ -578,21 +576,16 @@ class _HomeTabState extends State<_HomeTab> {
               ],
             ),
           ),
-
           const SizedBox(height: 10),
-
-          // ─ Módulos del nivel ─
           if (isUnlocked)
             ...modules.map((m) => _buildModuleCard(m, isDark))
           else
-          // Mostrar módulos bloqueados (grayed out)
             ...modules.map((m) => _buildLockedModuleCard(m, isDark)),
         ],
       ),
     );
   }
 
-  // ─── TARJETA DE MÓDULO (desbloqueado) ───
   Widget _buildModuleCard(ModuleModel module, bool isDark) {
     final pct = _moduleProgress[module.id] ?? 0.0;
     final started = pct > 0;
@@ -628,8 +621,6 @@ class _HomeTabState extends State<_HomeTab> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-
-            // ── Portada banner (solo si tiene imagen) ──────────────
             if (hasPortada)
               ClipRRect(
                 borderRadius:
@@ -652,7 +643,6 @@ class _HomeTabState extends State<_HomeTab> {
                               size: 32),
                         ),
                       ),
-                      // Degradado inferior para legibilidad
                       DecoratedBox(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
@@ -665,7 +655,6 @@ class _HomeTabState extends State<_HomeTab> {
                           ),
                         ),
                       ),
-                      // Badge nivel (esquina inferior izquierda)
                       Positioned(
                         bottom: 8,
                         left: 10,
@@ -685,7 +674,6 @@ class _HomeTabState extends State<_HomeTab> {
                           ),
                         ),
                       ),
-                      // Badge completado (esquina superior derecha)
                       if (completed)
                         Positioned(
                           top: 8,
@@ -703,8 +691,6 @@ class _HomeTabState extends State<_HomeTab> {
                   ),
                 ),
               ),
-
-            // ── Fila icon + nombre + progreso ──────────────────────
             Padding(
               padding: const EdgeInsets.all(14),
               child: Row(children: [
@@ -737,8 +723,6 @@ class _HomeTabState extends State<_HomeTab> {
                                 color: isDark ? Colors.white : null),
                           ),
                         ),
-                        // Completado solo se muestra aquí si no hay portada
-                        // (con portada lo muestra el badge en la imagen)
                         if (completed && !hasPortada)
                           Container(
                             padding: const EdgeInsets.all(3),
@@ -753,8 +737,7 @@ class _HomeTabState extends State<_HomeTab> {
                       Text(
                         module.nameQuechua,
                         style: AppTextStyles.bodySmall.copyWith(
-                            color: mcReadable,
-                            fontWeight: FontWeight.w500),
+                            color: mcReadable, fontWeight: FontWeight.w500),
                       ),
                       const SizedBox(height: 7),
                       Row(children: [
@@ -800,13 +783,16 @@ class _HomeTabState extends State<_HomeTab> {
       ),
     );
   }
-  // ─── TARJETA DE MÓDULO BLOQUEADO ───
+
   Widget _buildLockedModuleCard(ModuleModel module, bool isDark) {
-    // FIX dark mode: colores más claros para contraste en fondo oscuro
-    final lockedTextColor = isDark ? Colors.grey.shade300 : Colors.grey.shade500;
-    final lockedIconColor = isDark ? Colors.grey.shade300 : Colors.grey.shade400;
-    final lockedBgColor   = isDark ? Colors.white.withOpacity(0.06) : Colors.grey.shade100;
-    final lockedIconBg    = isDark ? Colors.white.withOpacity(0.08) : Colors.grey.withOpacity(0.1);
+    final lockedTextColor =
+    isDark ? Colors.grey.shade300 : Colors.grey.shade500;
+    final lockedIconColor =
+    isDark ? Colors.grey.shade300 : Colors.grey.shade400;
+    final lockedBgColor =
+    isDark ? Colors.white.withOpacity(0.06) : Colors.grey.shade100;
+    final lockedIconBg =
+    isDark ? Colors.white.withOpacity(0.08) : Colors.grey.withOpacity(0.1);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -825,8 +811,7 @@ class _HomeTabState extends State<_HomeTab> {
             color: lockedIconBg,
             borderRadius: BorderRadius.circular(12),
           ),
-          child: Icon(Icons.lock_outline,
-              color: lockedIconColor, size: 22),
+          child: Icon(Icons.lock_outline, color: lockedIconColor, size: 22),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -835,8 +820,7 @@ class _HomeTabState extends State<_HomeTab> {
             children: [
               Text(module.name,
                   style: AppTextStyles.bodyLarge.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: lockedTextColor)),
+                      fontWeight: FontWeight.w600, color: lockedTextColor)),
               const SizedBox(height: 2),
               Text(module.nameQuechua,
                   style: AppTextStyles.bodySmall.copyWith(
@@ -845,8 +829,7 @@ class _HomeTabState extends State<_HomeTab> {
             ],
           ),
         ),
-        Icon(Icons.lock_outline,
-            size: 14, color: lockedIconColor),
+        Icon(Icons.lock_outline, size: 14, color: lockedIconColor),
       ]),
     );
   }
