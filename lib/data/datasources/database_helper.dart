@@ -3,10 +3,8 @@ import 'package:path/path.dart';
 
 import '../models/lesson_model.dart';
 import '../models/item_model.dart';
-import '../models/exercise_model.dart';
 import '../models/lesson_progress_model.dart';
 import '../models/module_model.dart';
-import '../models/user_model.dart';
 import '../models/evaluation_model.dart';
 
 class DatabaseHelper {
@@ -26,14 +24,16 @@ class DatabaseHelper {
     final path = join(dbPath, filePath);
     return await openDatabase(
       path,
-      version: 34,
+      version: 35,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
   }
 
   // ================================================================
-  // CREAR BD DESDE CERO (instalación fresca — versión 29)
+  // CREAR BD DESDE CERO (instalación fresca — versión 35)
+  // _populateAllModules inserta los datos en su estado final;
+  // _applyItemImages y _migrateV33 completan las imágenes de ítems.
   // ================================================================
   Future<void> _createDB(Database db, int version) async {
     await db.execute('PRAGMA foreign_keys = ON');
@@ -155,23 +155,34 @@ class DatabaseHelper {
 
   // ================================================================
   // MIGRACIÓN DESDE VERSIONES ANTERIORES
+  //
+  // v35: la cadena ahora es ACUMULATIVA (if oldVersion < N).
+  // Antes cada condición exigía oldVersion >= N-1, así que un salto de
+  // varias versiones (ej. v31 → v34) ejecutaba solo la primera migración
+  // y se saltaba el resto. Además _migrateV34 nunca estaba conectada.
   // ================================================================
   Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
-    if (oldVersion < 24) {
-      print('🔄 Migración v$oldVersion→v24: Reescritura completa...');
+    print('🔄 Upgrade BD: v$oldVersion → v$newVersion');
+
+    // BD anteriores a v26: reconstrucción completa (antes el corte era v24).
+    // _migrateV26 inserta M24/M25/M26 con las funciones actuales, que ya
+    // incluyen image_path, y esa columna recién existe desde v32: fallaría.
+    if (oldVersion < 26) {
+      print('🔄 BD v$oldVersion demasiado antigua: reconstrucción completa...');
       await _dropAllTables(db);
       await _createDB(db, newVersion);
-      print('✅ Migración v24 completada');
+      print('✅ Reconstrucción completada (v$newVersion)');
+      return;
     }
-    if (oldVersion >= 24 && oldVersion < 25) await _migrateV25(db);
-    if (oldVersion >= 25 && oldVersion < 26) await _migrateV26(db);
-    if (oldVersion >= 26 && oldVersion < 27) await _migrateV27(db);
-    if (oldVersion >= 27 && oldVersion < 28) await _migrateV28(db);
-    if (oldVersion >= 28 && oldVersion < 29) await _migrateV29(db);
-    if (oldVersion >= 29 && oldVersion < 30) await _migrateV30(db);
-    if (oldVersion >= 30 && oldVersion < 31) await _migrateV31(db);
-    if (oldVersion >= 31 && oldVersion < 32) await _migrateV32(db);
-    if (oldVersion >= 32 && oldVersion < 33) await _migrateV33(db);
+    if (oldVersion < 27) await _migrateV27(db);
+    if (oldVersion < 28) await _migrateV28(db);
+    if (oldVersion < 29) await _migrateV29(db);
+    if (oldVersion < 30) await _migrateV30(db);
+    if (oldVersion < 31) await _migrateV31(db);
+    if (oldVersion < 32) await _migrateV32(db);
+    if (oldVersion < 33) await _migrateV33(db);
+    if (oldVersion < 34) await _migrateV34(db);
+    if (oldVersion < 35) await _migrateV35(db);
   }
 
   Future<void> _dropAllTables(Database db) async {
@@ -186,7 +197,9 @@ class DatabaseHelper {
 
   // ================================================================
   // MIGRACIÓN v24 → v25
+  // Histórica: desde v35 ya no se ejecuta (las BD < v26 se reconstruyen).
   // ================================================================
+  // ignore: unused_element
   Future<void> _migrateV25(Database db) async {
     print('🔄 Migración v24→v25...');
     final pluralFixes = [
@@ -251,7 +264,9 @@ class DatabaseHelper {
 
   // ================================================================
   // MIGRACIÓN v25 → v26
+  // Histórica: desde v35 ya no se ejecuta (las BD < v26 se reconstruyen).
   // ================================================================
+  // ignore: unused_element
   Future<void> _migrateV26(Database db) async {
     print('🔄 Migración v25→v26...');
     await db.rawUpdate('''
@@ -943,15 +958,16 @@ class DatabaseHelper {
     await updM('Misi ✓',        rMisi,    26); await updM('Wasi ✓',         rWasi,    26);
     await updM('Llamkay ✓',     aLL,      26);
 
-    // 4. Fix nota Atipachaw
+    // 4. Fix nota Atipachaw (parametrizada)
     await db.rawUpdate(
-        "UPDATE items SET note = 'Atipa (victoria/triunfo) + chaw (día)' "
-            "WHERE content_quechua = 'Atipachaw'");
+        'UPDATE items SET note = ? WHERE content_quechua = ?',
+        ['Atipa (victoria/triunfo) + chaw (día)', 'Atipachaw']);
 
-    print('✅ Migración v32 completada');
+    print('✅ Imágenes de ítems aplicadas');
   }
+
   // ================================================================
-  // DATOS INICIALES: TODOS LOS MÓDULOS (v31)
+  // MIGRACIÓN v32 → v33 — imágenes de letras del abecedario
   // ================================================================
   Future<void> _migrateV33(Database db) async {
     print('🔄 Migración v32→v33: imágenes letras del abecedario...');
@@ -980,6 +996,10 @@ class DatabaseHelper {
 
     print('✅ Migración v33 completada — letras CH/K/N/P/R/S/T/W/Y con imagen');
   }
+
+  // ================================================================
+  // MIGRACIÓN v33 → v34 — portadas faltantes (idempotente)
+  // ================================================================
   Future<void> _migrateV34(Database db) async {
     print('🔄 Migración v33→v34: portadas faltantes M4/M5/M6/M10/M20...');
 
@@ -1002,6 +1022,36 @@ class DatabaseHelper {
 
     print('✅ Migración v34 completada — portadas M4/M5/M6/M10/M20 corregidas');
   }
+
+  // ================================================================
+  // MIGRACIÓN v34 → v35
+  // 1. Reaplica las migraciones de imágenes (todas idempotentes) para
+  //    reparar dispositivos que se saltaron v33/v34 por la cadena anterior.
+  //    v34 nunca estuvo conectada: ningún dispositivo la recibió por upgrade.
+  // 2. Portada propia para M25 Abecedario (Q.jpg).
+  // 3. Nombre de M25 en español ('Alphabet' → 'Abecedario').
+  // ================================================================
+  static const String _m25CoverUrl =
+      'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FAbecedario%2FQ.jpg?alt=media&token=93aaded0-7994-4b1c-90fb-fd37e38a58ba';
+
+  Future<void> _migrateV35(Database db) async {
+    print('🔄 Migración v34→v35: reparación de imágenes y portada M25...');
+
+    await _applyItemImages(db);
+    await _migrateV33(db);
+    await _migrateV34(db);
+
+    await db.rawUpdate(
+      'UPDATE modules SET image_path = ?, name = ? WHERE id = ?',
+      [_m25CoverUrl, 'Abecedario', 25],
+    );
+
+    print('✅ Migración v35 completada — portada y nombre de M25 corregidos');
+  }
+
+  // ================================================================
+  // DATOS INICIALES: TODOS LOS MÓDULOS
+  // ================================================================
   Future<void> _populateAllModules(Database db) async {
     await _populateBloqueIntro(db); // M24 Vocales, M25 Abecedario
     await _populateBloqueA(db);     // M1 Pronombres, M2 Verbos, M3 Presente continuo
@@ -1066,7 +1116,7 @@ class DatabaseHelper {
       'description': 'Las 18 letras del alfabeto Quechua Chanka (MINEDU)',
       'icon': 'sort_by_alpha', 'level': 'basico', 'block': '0',
       'block_name': 'Introducción', 'order_index': 2,
-      'image_path': 'https://firebasestorage.googleapis.com/v0/b/ra-quechua-app.firebasestorage.app/o/images%2FVocales%2Fportada%20vocales.jpg?alt=media&token=1b3d5e9b-ff3b-41a0-9f2b-72e43fb3e73a',
+      'image_path': _m25CoverUrl, // v35: portada propia (Q.jpg)
     });
     final la = await db.insert('lessons', {
       'module_id': 25, 'title': 'Las 18 letras del Quechua Chanka',
@@ -2103,7 +2153,6 @@ class DatabaseHelper {
   }
 
   Future<double> getModuleCompletionPercentage(int userId, int moduleId) async {
-    final db = await database;
     final lessons = await getLessonsByModule(moduleId);
     if (lessons.isEmpty) return 0.0;
     int completed = 0;
