@@ -3,18 +3,24 @@ import 'package:model_viewer_plus/model_viewer_plus.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
 
 // ─────────────────────────────────────────────────────────────────
-// ArViewScreen v33 — model_viewer_plus (Scene Viewer / Filament)
+// ArViewScreen v35 — visor 3D inline + RA web (WebXR en Chrome)
 //
 // Flujo de la pantalla:
-//   1. Se carga el modelo 3D en visor inline (ModelViewer)
+//   1. Se carga el modelo 3D en visor inline (ModelViewer, sin botón AR)
 //   2. El usuario ve el objeto girar con colores y texturas reales
 //   3. Botón de audio → pronunciación Quechua
-//   4. Botón "Ver en Realidad Aumentada" → abre Google Scene Viewer
-//      (ARCore nativo, Filament renderer, modelos GLB modernos ✅)
+//   4. Botón "Ver en Realidad Aumentada" → abre en el navegador (Chrome)
+//      la página de RA publicada en GitHub Pages, que usa model-viewer
+//      con WebXR (ARCore) y Scene Viewer como respaldo.
+//
+// Cambio v35: desde oct-nov 2026 Google Scene Viewer se cierra apenas se
+// abre (falla de la app de Google). El botón AR integrado del visor
+// dependía de Scene Viewer, así que se reemplazó por la RA web con WebXR.
 //
 // Firma idéntica a versiones anteriores — sin cambios en
 // lesson_detail_screen.dart.
@@ -99,11 +105,49 @@ class _ArViewScreenState extends State<ArViewScreen> {
   }
 
   // ─────────────────────────────────────────────────────────────
+  // REALIDAD AUMENTADA WEB (WebXR en Chrome)
+  // Página publicada en GitHub Pages (repositorio yachay-ra).
+  // ─────────────────────────────────────────────────────────────
+  static const String _webArHost = 'angel-ortiz-alva.github.io';
+  static const String _webArPath = '/yachay-ra/';
+
+  Future<void> _openWebAr() async {
+    if (_isPlayingAudio) await _audioPlayer.stop();
+
+    // Uri.https codifica los parámetros (incluido el %2F de la URL de
+    // Firebase), así la página recibe la URL del modelo intacta.
+    final uri = Uri.https(_webArHost, _webArPath, {
+      'src': widget.model3dPath,
+      'q': widget.itemContentQuechua,
+      'es': widget.itemContentSpanish,
+    });
+
+    bool opened = false;
+    try {
+      // externalApplication abre el navegador del teléfono (no una vista
+      // interna de la app), que es donde WebXR puede usar la cámara y ARCore.
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      opened = false;
+    }
+
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'No se pudo abrir el navegador. Instala o actualiza Google Chrome.'),
+        ),
+      );
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
   // TUTORIAL (primera vez)
+  // v35: clave nueva para que el tutorial actualizado se muestre una vez.
   // ─────────────────────────────────────────────────────────────
   Future<void> _checkFirstTimeTutorial() async {
     final prefs = await SharedPreferences.getInstance();
-    final seen = prefs.getBool('ar_viewer_tutorial_seen') ?? false;
+    final seen = prefs.getBool('ar_viewer_tutorial_v35_seen') ?? false;
     if (!seen && mounted) {
       Future.delayed(const Duration(milliseconds: 1500), () {
         if (mounted) _showTutorial();
@@ -165,17 +209,17 @@ class _ArViewScreenState extends State<ArViewScreen> {
                 'Toca el botón de audio para oír la palabra en Quechua', isDark),
             _tutorialStep('3', Icons.view_in_ar,
                 'Toca "Ver en Realidad Aumentada"',
-                'Se abre la cámara — apunta al suelo y coloca el objeto en tu cuarto', isDark),
+                'Se abre en Chrome: toca "Ver en tu espacio", apunta al suelo y coloca el objeto', isDark),
             _tutorialStep('4', Icons.pinch_rounded,
-                'En AR: pellizca para cambiar el tamaño',
-                'El objeto queda anclado en el suelo real mientras te mueves', isDark),
+                'En RA: mueve y ajusta el objeto',
+                'Arrástralo con un dedo y pellizca para cambiar el tamaño. Usa Atrás para volver a la app', isDark),
             const SizedBox(height: 20),
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
                 onPressed: () async {
                   final prefs = await SharedPreferences.getInstance();
-                  await prefs.setBool('ar_viewer_tutorial_seen', true);
+                  await prefs.setBool('ar_viewer_tutorial_v35_seen', true);
                   if (ctx.mounted) Navigator.pop(ctx);
                 },
                 style: ElevatedButton.styleFrom(
@@ -374,13 +418,14 @@ class _ArViewScreenState extends State<ArViewScreen> {
               ),
               clipBehavior: Clip.hardEdge,
               child: Stack(children: [
-                // ModelViewer — visor 3D + botón AR integrado
+                // ModelViewer — visor 3D inline. La RA se abre con el botón
+                // "Ver en Realidad Aumentada" del panel inferior.
                 ModelViewer(
                   src: widget.model3dPath,
                   alt: '${widget.itemContentQuechua} — ${widget.itemContentSpanish}',
-                  // AR habilitado → model-viewer muestra botón AR
-                  ar: true,
-                  arModes: const ['scene-viewer', 'webxr'],
+                  // v35: botón AR integrado desactivado (dependía de Scene
+                  // Viewer, que hoy se cierra apenas se abre)
+                  ar: false,
                   // Controles de cámara para rotar/zoom en 3D
                   cameraControls: true,
                   autoPlay: true,        // animaciones embebidas
@@ -436,7 +481,26 @@ class _ArViewScreenState extends State<ArViewScreen> {
           Container(
             margin: const EdgeInsets.all(16),
             child: Column(children: [
-              // Instrucción para el botón AR del visor
+              // Botón de Realidad Aumentada (abre la RA web en Chrome)
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _openWebAr,
+                  icon: const Icon(Icons.view_in_ar),
+                  label: const Text('Ver en Realidad Aumentada'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: widget.moduleColor,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    textStyle: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w600),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              // Instrucción de uso
               Container(
                 padding: const EdgeInsets.symmetric(
                     horizontal: 16, vertical: 10),
@@ -453,7 +517,7 @@ class _ArViewScreenState extends State<ArViewScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Arrastra para rotar el modelo. Toca el botón AR (⬡) del visor para colocarlo en tu entorno real.',
+                      'Arrastra para rotar el modelo. Toca "Ver en Realidad Aumentada" para colocarlo en tu entorno real (se abre en Chrome).',
                       style: TextStyle(
                           color: isDark
                               ? Colors.white70

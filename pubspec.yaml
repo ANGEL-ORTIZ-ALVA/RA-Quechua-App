@@ -27,10 +27,12 @@ dependencies:
   path: ^1.8.3
 
   # ── Realidad Aumentada ──────────────────────────────────────────
-  # ARCore nativo: detección de planos, placement real, tap en modelo.
-  # Reemplaza model_viewer_plus (Scene Viewer / WebView).
+  # model_viewer_plus: visor 3D inline (WebView con <model-viewer>).
+  # url_launcher: abre la RA web en Chrome (WebXR + ARCore), publicada
+  # en GitHub Pages (repositorio yachay-ra).
   # Requiere minSdk = 24 en build.gradle.kts.
   model_viewer_plus: ^1.9.3
+  url_launcher: ^6.3.2
 
   # Audio
   audioplayers: ^6.0.0
