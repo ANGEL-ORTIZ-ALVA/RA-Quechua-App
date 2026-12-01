@@ -23,8 +23,19 @@ class Achievement {
   });
 }
 
-/// AchievementsHelper v28
-/// BUGS CORREGIDOS respecto a v24:
+/// AchievementsHelper v35
+/// 23 logros en 6 categorías: Lecciones (4), Estrellas (3), XP (3),
+/// Evaluaciones (5), Módulos (4) y Constancia (4).
+///
+/// CAMBIOS v35:
+///   - "Evaluador Experto", "Conquistador Total" y "A Mitad del Camino"
+///     usaban 23 módulos (número anterior a M24–M26). Ahora usan el total
+///     real de módulos en la BD (26 → mitad = 13).
+///   - "Fundamentos Completados" se desbloqueaba con 3 módulos cualesquiera.
+///     Ahora exige M1, M2 y M3 (Bloque A).
+///   - Se eliminó masteredModules (se calculaba y no se usaba).
+///
+/// BUGS CORREGIDOS en v28 respecto a v24:
 ///
 /// BUG 1 — totalEvals sobreescrito en cada iteración del loop de módulos:
 ///   ANTES: getAllEvaluations() + totalEvals = evals.length se ejecutaban
@@ -55,9 +66,13 @@ class AchievementsHelper {
     final totalEvals = allEvals.length;
 
     // ── 3. Inicializar contadores ──────────────────────────────────
+    final totalModules = modules.length;            // 26 en v35
+    final halfModules = (totalModules / 2).ceil();  // 13
+    // Bloque A: M1 Pronombres, M2 Verbos, M3 Presente continuo
+    const bloqueAIds = {1, 2, 3};
     int completedLessons = 0;
     int completedModules = 0;
-    int masteredModules = 0;   // ≥50% lecciones completadas
+    int completedBloqueA = 0;
     int totalStars = 0;
     int totalLessonsInApp = 0;
     bool hasPerfectScore = false;
@@ -79,15 +94,10 @@ class AchievementsHelper {
         totalStars += progress?.stars ?? 0;
       }
 
-      // Módulo dominado: ≥50% lecciones completadas
-      if (lessons.isNotEmpty &&
-          moduleLessonsCompleted >= (lessons.length / 2).ceil()) {
-        masteredModules++;
-      }
-
       // Módulo completado: TODAS las lecciones completadas
       if (lessons.isNotEmpty && moduleLessonsCompleted >= lessons.length) {
         completedModules++;
+        if (bloqueAIds.contains(module.id)) completedBloqueA++;
       }
 
       // Evaluación del módulo — score ya calculado en DB, no hace falta
@@ -229,9 +239,9 @@ class AchievementsHelper {
         id: 'all_modules_eval',
         emoji: '🏆',
         title: 'Evaluador Experto',
-        description: 'Aprueba evaluación en los 23 módulos',
+        description: 'Aprueba la evaluación de los $totalModules módulos',
         category: 'Evaluaciones',
-        isUnlocked: modulesWithPassingEval >= 23,
+        isUnlocked: totalModules > 0 && modulesWithPassingEval >= totalModules,
       ),
 
       // ─── MÓDULOS ───────────────────────────────────────────────
@@ -247,25 +257,25 @@ class AchievementsHelper {
         id: 'bloque_a',
         emoji: '🅰️',
         title: 'Fundamentos Completados',
-        description: 'Completa el Bloque A (Fundamentos)',
+        description: 'Completa Pronombres, Verbos y Presente continuo',
         category: 'Módulos',
-        isUnlocked: completedModules >= 3,
+        isUnlocked: completedBloqueA >= bloqueAIds.length,
       ),
       Achievement(
         id: 'half_modules',
         emoji: '🌟',
         title: 'A Mitad del Camino',
-        description: 'Completa 11 módulos',
+        description: 'Completa $halfModules módulos',
         category: 'Módulos',
-        isUnlocked: completedModules >= 11,
+        isUnlocked: completedModules >= halfModules,
       ),
       Achievement(
         id: 'all_modules',
         emoji: '👑',
         title: 'Conquistador Total',
-        description: 'Completa los 23 módulos del Básico',
+        description: 'Completa los $totalModules módulos',
         category: 'Módulos',
-        isUnlocked: completedModules >= 23,
+        isUnlocked: totalModules > 0 && completedModules >= totalModules,
       ),
 
       // ─── CONSTANCIA ────────────────────────────────────────────
