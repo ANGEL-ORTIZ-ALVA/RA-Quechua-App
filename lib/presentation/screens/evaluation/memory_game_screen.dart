@@ -6,7 +6,6 @@ import '../../../core/constants/app_text_styles.dart';
 import '../../../data/datasources/database_helper.dart';
 import '../../../data/models/item_model.dart';
 import '../../../data/models/module_model.dart';
-import '../../../data/models/evaluation_model.dart';
 
 enum _CardState { faceDown, faceUp, matched }
 
@@ -15,18 +14,23 @@ class _MemoryCard {
   final String content;
   final bool isQuechua;
   final int pairId;
-  _CardState state;
+  _CardState state = _CardState.faceDown;
 
   _MemoryCard({
     required this.id,
     required this.content,
     required this.isQuechua,
     required this.pairId,
-    this.state = _CardState.faceDown,
   });
 }
 
-/// MemoryGameScreen v24 — usa getItemsByModule + ItemModel.
+/// MemoryGameScreen v35 — se quitaron un campo y un parámetro sin uso
+/// (avisos del analizador). El mínimo sigue en 4 pares.
+/// El resultado ya no se guarda como evaluación: el juego es práctica
+/// (sección "Juegos"), y su eficiencia inflaba el total y el promedio de
+/// evaluaciones en Estadísticas y podía desbloquear logros de evaluación.
+///
+/// v24 — usa getItemsByModule + ItemModel.
 class MemoryGameScreen extends StatefulWidget {
   final ModuleModel module;
   const MemoryGameScreen({super.key, required this.module});
@@ -41,7 +45,6 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
   int _matchedPairs = 0;
   int _moves = 0;
   int? _firstSelectedIdx;
-  int? _secondSelectedIdx;
   bool _isProcessing = false;
   bool _isLoading = true;
 
@@ -141,7 +144,6 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
       return;
     }
 
-    _secondSelectedIdx = idx;
     setState(() => _moves++);
 
     final firstCard = _cards[_firstSelectedIdx!];
@@ -156,7 +158,6 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
         _matchedPairs++;
       });
       _firstSelectedIdx = null;
-      _secondSelectedIdx = null;
 
       if (_matchedPairs == _totalPairs) {
         _gameTimer?.cancel();
@@ -171,27 +172,19 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
           firstCard.state = _CardState.faceDown;
           secondCard.state = _CardState.faceDown;
           _firstSelectedIdx = null;
-          _secondSelectedIdx = null;
           _isProcessing = false;
         });
       });
     }
   }
 
-  Future<void> _onGameComplete() async {
+  // v35: el juego de memoria es práctica, no evaluación. Antes guardaba su
+  // eficiencia (pares / movimientos) en la tabla evaluations, y eso contaba
+  // como evaluación en Estadísticas (total y promedio) y en los logros.
+  void _onGameComplete() {
     final int perfectMoves = _totalPairs;
     final double efficiency = (perfectMoves / _moves).clamp(0.0, 1.0);
     final double percentage = (efficiency * 100).clamp(0.0, 100.0);
-
-    final evaluation = EvaluationModel(
-      moduleId: widget.module.id!,
-      userId: 1,
-      correctAnswers: _totalPairs,
-      totalQuestions: _totalPairs,
-      percentage: percentage,
-      completedAt: DateTime.now().toIso8601String(),
-    );
-    await DatabaseHelper.instance.insertEvaluation(evaluation);
 
     if (!mounted) return;
     _showCompletionDialog(percentage);

@@ -12,7 +12,14 @@ import '../evaluation/evaluation_screen.dart';
 import '../evaluation/memory_game_screen.dart';
 import 'lesson_detail_screen.dart';
 
-/// ModuleScreen v31 — lecciones del módulo con progreso por estrellas.
+/// ModuleScreen v35 — lecciones del módulo con progreso por estrellas.
+/// - La evaluación se habilita con EvaluationScreen.minItems (3) ítems:
+///   M23 Imayna y M24 Vocales ahora tienen evaluación y 3ª estrella.
+/// - Módulos de letras (M24 Vocales, M25 Abecedario): no se ofrece
+///   "Quechua → Español", que sería trivial ("K" → "Letra K"); el modo
+///   mixto ya pregunta las letras con imagen o con la palabra en español.
+/// - "1 lección" en singular.
+/// - Se quitó _bestEvalScore, que se consultaba pero no se mostraba.
 class ModuleScreen extends StatefulWidget {
   final ModuleModel module;
 
@@ -26,7 +33,6 @@ class _ModuleScreenState extends State<ModuleScreen> {
   List<LessonModel> _lessons = [];
   List<ItemModel> _allItems = [];
   Map<int, LessonProgressModel?> _lessonProgress = {};
-  double _bestEvalScore = 0.0;
   bool _isLoading = true;
 
   Color get _moduleColor => AppColors.getModuleColor(widget.module.id ?? 1);
@@ -43,8 +49,13 @@ class _ModuleScreenState extends State<ModuleScreen> {
   bool get _hasAudio => _allItems.any((i) => i.hasAudio);
   bool get _hasImages => _allItems.any((i) => i.hasImage);
 
-  // v31: mínimo 4 items para habilitar evaluación
-  bool get _canEvaluate => _allItems.length >= 4;
+  // v35: mismo mínimo que EvaluationScreen (3 ítems)
+  bool get _canEvaluate => _allItems.length >= EvaluationScreen.minItems;
+
+  // v35: módulos de letras (todos sus ítems son 'rule': M24 y M25)
+  bool get _isLetterModule =>
+      _allItems.isNotEmpty &&
+          _allItems.every((i) => i.itemType == ItemType.rule);
 
   bool get _hasFillInBlankItems => _allItems.any((i) {
     final w = i.contentQuechua;
@@ -78,7 +89,6 @@ class _ModuleScreenState extends State<ModuleScreen> {
     final db = DatabaseHelper.instance;
     final lessons = await db.getLessonsByModule(widget.module.id!);
     final items = await db.getItemsByModule(widget.module.id!);
-    final bestScore = await db.getBestEvaluationScore(widget.module.id!);
 
     final progressMap = <int, LessonProgressModel?>{};
     for (final l in lessons) {
@@ -90,7 +100,6 @@ class _ModuleScreenState extends State<ModuleScreen> {
         _lessons = lessons;
         _allItems = items;
         _lessonProgress = progressMap;
-        _bestEvalScore = bestScore;
         _isLoading = false;
       });
     }
@@ -102,12 +111,8 @@ class _ModuleScreenState extends State<ModuleScreen> {
     for (final l in _lessons) {
       progressMap[l.id!] = await db.getLessonProgress(1, l.id!);
     }
-    final bestScore = await db.getBestEvaluationScore(widget.module.id!);
     if (mounted) {
-      setState(() {
-        _lessonProgress = progressMap;
-        _bestEvalScore = bestScore;
-      });
+      setState(() => _lessonProgress = progressMap);
     }
   }
 
@@ -150,7 +155,7 @@ class _ModuleScreenState extends State<ModuleScreen> {
           ),
         ],
       ),
-      // v31: solo mostrar botón si el módulo puede evaluarse (≥4 items)
+      // v35: solo mostrar botón si el módulo puede evaluarse (≥3 items)
       floatingActionButton:
       _isLoading || !_canEvaluate ? null : _buildEvalButton(context),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
@@ -226,7 +231,9 @@ class _ModuleScreenState extends State<ModuleScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${_lessons.length} lecciones',
+                              _lessons.length == 1
+                                  ? '1 lección'
+                                  : '${_lessons.length} lecciones',
                               style: AppTextStyles.h3
                                   .copyWith(color: AppColors.textLight),
                             ),
@@ -601,10 +608,13 @@ class _ModuleScreenState extends State<ModuleScreen> {
                 const SizedBox(height: 16),
                 _evalOption(ctx, Icons.shuffle, 'Mixto',
                     'Combina todos los tipos de pregunta', isDark, null),
-                const SizedBox(height: 10),
-                _evalOption(ctx, Icons.translate, 'Quechua → Español',
-                    'Lee en quechua, elige el significado', isDark,
-                    QuestionType.quechuaToSpanish),
+                // v35: en módulos de letras este modo sería trivial
+                if (!_isLetterModule) ...[
+                  const SizedBox(height: 10),
+                  _evalOption(ctx, Icons.translate, 'Quechua → Español',
+                      'Lee en quechua, elige el significado', isDark,
+                      QuestionType.quechuaToSpanish),
+                ],
                 const SizedBox(height: 10),
                 _evalOption(ctx, Icons.swap_horiz, 'Español → Quechua',
                     'Lee en español, elige la palabra quechua', isDark,

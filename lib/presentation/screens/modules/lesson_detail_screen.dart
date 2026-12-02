@@ -10,13 +10,18 @@ import '../../../core/utils/achievements_helper.dart';
 import '../../../data/datasources/database_helper.dart';
 import '../../../data/models/item_model.dart';
 import '../../../data/models/lesson_model.dart';
-import '../../../data/models/lesson_progress_model.dart';
 import '../../../data/models/module_model.dart';
-import '../../../data/models/question_model.dart';
 import '../ar_view/ar_view_screen.dart';
+import '../evaluation/evaluation_screen.dart';
 
 /// LessonDetailScreen — flujo de lección estilo Duolingo.
 /// Estructura: Teoría → Item 1 → Item 2 → ... → Completado
+///
+/// v35: el módulo tiene evaluación con EvaluationScreen.minItems (3) ítems,
+/// igual que en ModuleScreen. Así M23 Imayna y M24 Vocales siguen la regla
+/// general: la lección da 2 estrellas y la 3ª se gana con la evaluación
+/// (antes daban 3 estrellas directas por no tener evaluación). Se quitaron
+/// dos imports sin uso (lesson_progress_model, question_model).
 class LessonDetailScreen extends StatefulWidget {
   final LessonModel lesson;
   final ModuleModel module;
@@ -41,7 +46,8 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
   int _currentPage = 0;
 
   int _moduleItemCount = 0;
-  bool get _canEvaluate => _moduleItemCount >= 4;
+  // v35: mismo mínimo que EvaluationScreen y ModuleScreen
+  bool get _canEvaluate => _moduleItemCount >= EvaluationScreen.minItems;
 
   int get _totalPages => _items.length + 2;
   bool get _isTheoryPage => _currentPage == 0;
@@ -780,7 +786,7 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
     final starsText = _canEvaluate ? '⭐⭐☆' : '⭐⭐⭐';
     final starsMessage = _canEvaluate
         ? '2 estrellas · Haz la evaluación para ganar la 3ª'
-        : '¡3 estrellas! Has completado este módulo introductorio.';
+        : '¡3 estrellas! Este módulo no tiene evaluación.';
 
     return Center(
       child: Padding(

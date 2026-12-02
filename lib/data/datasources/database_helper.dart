@@ -24,16 +24,18 @@ class DatabaseHelper {
     final path = join(dbPath, filePath);
     return await openDatabase(
       path,
-      version: 35,
+      version: 36,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
   }
 
   // ================================================================
-  // CREAR BD DESDE CERO (instalación fresca — versión 35)
+  // CREAR BD DESDE CERO (instalación fresca — versión 36)
   // _populateAllModules inserta los datos en su estado final;
   // _applyItemImages y _migrateV33 completan las imágenes de ítems.
+  // v36 solo corrige progreso guardado: en una BD nueva no hay nada que
+  // corregir, así que _migrateV36 no se llama aquí.
   // ================================================================
   Future<void> _createDB(Database db, int version) async {
     await db.execute('PRAGMA foreign_keys = ON');
@@ -183,6 +185,7 @@ class DatabaseHelper {
     if (oldVersion < 33) await _migrateV33(db);
     if (oldVersion < 34) await _migrateV34(db);
     if (oldVersion < 35) await _migrateV35(db);
+    if (oldVersion < 36) await _migrateV36(db);
   }
 
   Future<void> _dropAllTables(Database db) async {
@@ -1047,6 +1050,35 @@ class DatabaseHelper {
     );
 
     print('✅ Migración v35 completada — portada y nombre de M25 corregidos');
+  }
+
+  // ================================================================
+  // MIGRACIÓN v35 → v36
+  // M23 Imayna y M24 Vocales ya tienen evaluación (mínimo 3 ítems,
+  // EvaluationScreen.minItems). Antes no la tenían y completar su lección
+  // daba 3 estrellas directas. Ahora siguen la regla general: la lección
+  // da 2 y la 3ª se gana aprobando la evaluación (≥ 70 %).
+  // Se bajan a 2 las lecciones de esos módulos que tenían 3 sin una
+  // evaluación aprobada. Idempotente.
+  // ================================================================
+  Future<void> _migrateV36(Database db) async {
+    print('🔄 Migración v35→v36: estrellas de M23 y M24...');
+
+    for (final moduleId in const [23, 24]) {
+      final passed = await db.rawQuery(
+        'SELECT 1 FROM evaluations WHERE module_id = ? AND percentage >= ? LIMIT 1',
+        [moduleId, 70.0],
+      );
+      if (passed.isNotEmpty) continue;
+
+      await db.rawUpdate(
+        'UPDATE lesson_progress SET stars = ? WHERE stars > ? '
+            'AND lesson_id IN (SELECT id FROM lessons WHERE module_id = ?)',
+        [2, 2, moduleId],
+      );
+    }
+
+    print('✅ Migración v36 completada — la 3ª estrella de M23/M24 viene de la evaluación');
   }
 
   // ================================================================

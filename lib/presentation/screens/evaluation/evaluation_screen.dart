@@ -15,13 +15,39 @@ import '../../../data/models/question_model.dart';
 import '../../../data/models/evaluation_model.dart';
 import 'results_screen.dart';
 
-/// EvaluationScreen v27:
+/// EvaluationScreen v35:
+/// - Módulos con 3 ítems (M23 Imayna, M24 Vocales): antes la evaluación se
+///   cerraba con error ("necesita al menos 4 items"). Ahora se evalúan sus
+///   3 ítems y, para mantener 4 opciones por pregunta, los distractores se
+///   completan con ítems de otros módulos del mismo bloque (M22 para M23,
+///   M25 para M24). Las preguntas son siempre sobre ítems del propio módulo.
+///   Se descartan los ítems del bloque que también serían respuesta
+///   correcta (misma letra o mismo significado, p. ej. Imayna? "¿Cómo?"
+///   frente a Imaynata? "¿Cómo? (modo)").
+/// - EvaluationScreen.minItems (3) es el mínimo compartido con ModuleScreen
+///   y LessonDetailScreen.
+/// - Opciones sin textos repetidos.
+/// - Ítems tipo 'rule' (letras de M24/M25): ya no se usa Quechua→Español
+///   (ni en modo mixto ni en el respaldo sin conexión), que era trivial (la
+///   respuesta "Letra H" contiene la misma letra que se pregunta). Se usa
+///   Imagen→Quechua o Español→Quechua.
+/// - Letras en Español→Quechua: antes se mostraba la pronunciación ("U",
+///   "k — como C en casa") y el ejemplo en quechua, que revelaban la letra.
+///   Ahora se muestra solo la palabra de ejemplo en español ("Montaña") y se
+///   pregunta con qué letra empieza en quechua (Urqu → U).
+///
+/// v27:
 /// - Distractores inteligentes: sufijos vs sufijos, verbos vs verbos
 /// - Conecta evaluación con estrellas (≥70% → 3ra estrella en lecciones)
 /// - Badge de dificultad con "Modo:" para no confundir con nivel del módulo
 class EvaluationScreen extends StatefulWidget {
   final ModuleModel module;
   final QuestionType? filterType;
+
+  /// v35: mínimo de ítems propios para evaluar un módulo (M23 y M24 tienen 3).
+  /// ModuleScreen y LessonDetailScreen usan este mismo valor para decidir si
+  /// el módulo tiene evaluación (y por tanto 3ª estrella).
+  static const int minItems = 3;
 
   const EvaluationScreen({
     super.key,
@@ -64,6 +90,11 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
     }
     return buffer.toString();
   }
+
+  // v35: las letras (ítems 'rule') tienen palabras de ejemplo
+  // (Urqu — Montaña); se usan para preguntar por la letra inicial.
+  bool _hasRuleExample(ItemModel item) =>
+      item.exampleSpanish != null && item.exampleSpanish!.trim().isNotEmpty;
 
   bool _isSuitableForFillInBlank(String word) {
     if (word.length < 3 || word.length > 12) return false;
@@ -222,6 +253,37 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
   }
 
   // ================================================================
+  // v35: ítems de los otros módulos del mismo bloque (solo se usan como
+  // distractores en módulos con menos de 4 ítems).
+  // ================================================================
+  Future<List<ItemModel>> _getSameBlockItems(int moduleId) async {
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.rawQuery('''
+      SELECT i.* FROM items i
+      INNER JOIN lessons l ON i.lesson_id = l.id
+      INNER JOIN modules m ON l.module_id = m.id
+      WHERE m.block = (SELECT block FROM modules WHERE id = ?)
+        AND m.id != ?
+    ''', [moduleId, moduleId]);
+    return rows.map((r) => ItemModel.fromMap(r)).toList();
+  }
+
+  // v35: significado sin aclaraciones entre paréntesis
+  // ("¿Cómo? (modo)" → "¿cómo?").
+  String _baseMeaning(String text) =>
+      text.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
+
+  // v35: un ítem del bloque solo sirve como distractor si no podría ser
+  // otra respuesta correcta: ni la misma palabra/letra ni el mismo
+  // significado. Ej.: para Imaynata? "¿Cómo? (modo)" se descarta
+  // Imayna? "¿Cómo?" (M22), que también sería válida.
+  bool _isSafeBlockDistractor(ItemModel candidate, ItemModel correct) =>
+      candidate.contentQuechua.trim().toLowerCase() !=
+          correct.contentQuechua.trim().toLowerCase() &&
+          _baseMeaning(candidate.contentSpanish) !=
+              _baseMeaning(correct.contentSpanish);
+
+  // ================================================================
   // DISTRACTORES INTELIGENTES — v27
   // Para sufijos/conjugaciones: usar otros sufijos/conjugaciones como opciones
   // Para palabras/frases: usar otras palabras/frases
@@ -285,10 +347,16 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
       // (Abecedario, Vocales), incluirlos todos
       var usableItems = items.where((i) => i.itemType != ItemType.rule).toList();
       if (usableItems.length < 4) usableItems = items.toList();
-      if (usableItems.length < 4) {
-        _showError('El módulo necesita al menos 4 items para evaluación');
+      if (usableItems.length < EvaluationScreen.minItems) {
+        _showError('El módulo necesita al menos ${EvaluationScreen.minItems} items para evaluación');
         return;
       }
+
+      // v35: con menos de 4 ítems propios, los distractores se completan con
+      // ítems del mismo bloque para mantener 4 opciones por pregunta.
+      final blockPool = usableItems.length < 4
+          ? await _getSameBlockItems(widget.module.id!)
+          : <ItemModel>[];
 
       final random = Random();
       final hasAudio  = usableItems.any((i) => i.hasAudio);
@@ -395,22 +463,52 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
           type = QuestionType.spanishToQuechua;
         }
 
+        // v35: letras (ítems 'rule') — se evita Quechua→Español, porque la
+        // opción correcta ("Letra H") repite la letra preguntada. Va después
+        // de los reemplazos de arriba para cubrir también el modo sin
+        // conexión (Imagen/Audio → texto). Solo se respeta si el usuario
+        // eligió ese modo a propósito (ModuleScreen ya no lo ofrece en
+        // módulos de letras).
+        if (type == QuestionType.quechuaToSpanish &&
+            correct.itemType == ItemType.rule &&
+            widget.filterType != QuestionType.quechuaToSpanish) {
+          type = (correct.hasImage && effectiveHasImages)
+              ? QuestionType.imageToQuechua
+              : QuestionType.spanishToQuechua;
+        }
+
         List<String> options;
         if (type == QuestionType.fillInBlank) {
           options = [];
         } else if (type == QuestionType.scramble) {
           options = _scrambleChars(correct.contentQuechua);
         } else {
-          // FIX v27: Usar distractores inteligentes según tipo de ítem
-          final distractors = _getSmartDistractors(correct, usableItems, _optionsCount - 1);
+          // FIX v27: distractores inteligentes según tipo de ítem.
+          // v35: primero los del propio módulo y después los del bloque
+          // (solo si el módulo tiene menos de 4 ítems), sin textos repetidos
+          // y sin ítems del bloque que también serían respuesta correcta.
+          final useQuechua = type == QuestionType.spanishToQuechua ||
+              type == QuestionType.imageToQuechua;
+          String textOf(ItemModel i) =>
+              useQuechua ? i.contentQuechua : i.contentSpanish;
 
-          if (type == QuestionType.spanishToQuechua || type == QuestionType.imageToQuechua) {
-            options = [correct.contentQuechua, ...distractors.map((i) => i.contentQuechua)]
-              ..shuffle(random);
-          } else {
-            options = [correct.contentSpanish, ...distractors.map((i) => i.contentSpanish)]
-              ..shuffle(random);
+          final safeBlockPool = blockPool
+              .where((i) => _isSafeBlockDistractor(i, correct))
+              .toList()
+            ..shuffle(random);
+          final ranked = [
+            ..._getSmartDistractors(correct, usableItems, usableItems.length),
+            ...safeBlockPool,
+          ];
+          final correctText = textOf(correct);
+          final seen = <String>{correctText.toLowerCase()};
+          final distractorTexts = <String>[];
+          for (final item in ranked) {
+            if (distractorTexts.length >= _optionsCount - 1) break;
+            final text = textOf(item);
+            if (seen.add(text.toLowerCase())) distractorTexts.add(text);
           }
+          options = [correctText, ...distractorTexts]..shuffle(random);
         }
 
         questions.add(QuestionModel(
@@ -760,6 +858,12 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
           case ItemType.number:
             return '¿Cómo se dice ${item.contentSpanish} en quechua?';
           case ItemType.rule:
+          // v35: letra inicial de la palabra de ejemplo en quechua
+            if (_hasRuleExample(item)) {
+              return item.exampleSpanish!.contains('·')
+                  ? '¿Con qué letra empiezan estas palabras en quechua?'
+                  : '¿Con qué letra empieza esta palabra en quechua?';
+            }
             return '¿A qué letra corresponde esta pronunciación?';
           default:
             return '¿Cómo se dice "${item.contentSpanish}" en quechua?';
@@ -864,7 +968,21 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
     }
 
     if (question.type == QuestionType.spanishToQuechua) {
-      // Letras del Abecedario: mostrar fonética en lugar de "Letra X"
+      // v35: letras — solo la palabra de ejemplo en español ("Montaña").
+      // La pronunciación y el ejemplo en quechua revelaban la respuesta.
+      if (item.itemType == ItemType.rule && _hasRuleExample(item)) {
+        return Column(children: [
+          Text(item.exampleSpanish!,
+              style: AppTextStyles.h1.copyWith(color: _moduleColor, fontSize: 28),
+              textAlign: TextAlign.center),
+          const SizedBox(height: 8),
+          Text('en español',
+              style: AppTextStyles.bodySmall.copyWith(
+                  color: isDark ? Colors.white54 : AppColors.textSecondary,
+                  fontStyle: FontStyle.italic)),
+        ]);
+      }
+      // Letras sin ejemplo: mostrar fonética en lugar de "Letra X"
       if (item.itemType == ItemType.rule && item.phonetic.isNotEmpty) {
         return Column(
           children: [
