@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
+import '../../../core/utils/connection.dart';
 import '../../../data/datasources/database_helper.dart';
 import '../../../data/models/item_model.dart';
 import '../../../data/models/lesson_model.dart';
@@ -10,6 +11,7 @@ import '../../../data/models/module_model.dart';
 import '../../../data/models/question_model.dart';
 import '../evaluation/evaluation_screen.dart';
 import '../evaluation/memory_game_screen.dart';
+import '../../widgets/app_network_image.dart';
 import 'lesson_detail_screen.dart';
 
 /// ModuleScreen v35 — lecciones del módulo con progreso por estrellas.
@@ -20,6 +22,10 @@ import 'lesson_detail_screen.dart';
 ///   mixto ya pregunta las letras con imagen o con la palabra en español.
 /// - "1 lección" en singular.
 /// - Se quitó _bestEvalScore, que se consultaba pero no se mostraba.
+/// - v36: la portada usa AppNetworkImage (caché en el celular + enfoque).
+/// - v36: sin internet, "Audio → Español" e "Imagen → Quechua" se apagan y se
+///   reactivan solas al reconectarse; "Mixto" avisa que usará solo las
+///   imágenes y audios ya descargados.
 class ModuleScreen extends StatefulWidget {
   final ModuleModel module;
 
@@ -48,6 +54,9 @@ class _ModuleScreenState extends State<ModuleScreen> {
   bool get _isModuleCompleted => _moduleCompletion >= 1.0;
   bool get _hasAudio => _allItems.any((i) => i.hasAudio);
   bool get _hasImages => _allItems.any((i) => i.hasImage);
+
+  static const String _needsInternet =
+      'Necesita internet. Se activará al reconectarte.';
 
   // v35: mismo mínimo que EvaluationScreen (3 ítems)
   bool get _canEvaluate => _allItems.length >= EvaluationScreen.minItems;
@@ -192,14 +201,11 @@ class _ModuleScreenState extends State<ModuleScreen> {
           // ── Portada de fondo con tinte del módulo ──────────────
           if (hasPortada)
             Positioned.fill(
-              child: Image.network(
-                widget.module.imagePath,
-                fit: BoxFit.cover,
-                alignment: Alignment.center,
+              child: AppNetworkImage(
+                url: widget.module.imagePath,
                 // El módulo tiñe la imagen con su color (70% opaco)
                 color: _moduleColor.withOpacity(0.70),
                 colorBlendMode: BlendMode.srcATop,
-                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
               ),
             ),
 
@@ -568,6 +574,7 @@ class _ModuleScreenState extends State<ModuleScreen> {
 
   void _showEvalDialog(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    Connection.refresh(); // el menú se actualiza solo con el resultado
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -575,91 +582,105 @@ class _ModuleScreenState extends State<ModuleScreen> {
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) {
-        return SingleChildScrollView(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-                24, 20, 24, MediaQuery.of(ctx).padding.bottom + 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40, height: 4,
-                    decoration: BoxDecoration(
-                        color: isDark ? Colors.white24 : Colors.grey[300],
-                        borderRadius: BorderRadius.circular(2)),
+        // v36: sin internet, las opciones con audio o imágenes se apagan y se
+        // reactivan solas al reconectarse (Connection.online).
+        return ValueListenableBuilder<bool>(
+          valueListenable: Connection.online,
+          builder: (_, online, __) => SingleChildScrollView(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                  24, 20, 24, MediaQuery.of(ctx).padding.bottom + 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40, height: 4,
+                      decoration: BoxDecoration(
+                          color: isDark ? Colors.white24 : Colors.grey[300],
+                          borderRadius: BorderRadius.circular(2)),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 20),
-                Row(children: [
-                  Icon(Icons.quiz, size: 18, color: _moduleColor),
-                  const SizedBox(width: 8),
-                  Text('Evaluaciones',
-                      style: AppTextStyles.h3.copyWith(
-                        // v31: título legible en dark
-                          color: isDark ? Colors.white : null)),
-                ]),
-                const SizedBox(height: 4),
-                Text('Elige cómo quieres practicar',
-                    style: AppTextStyles.bodySmall.copyWith(
-                      // v31: subtítulo legible en dark
-                        color: isDark ? Colors.white60 : AppColors.textSecondary)),
-                const SizedBox(height: 16),
-                _evalOption(ctx, Icons.shuffle, 'Mixto',
-                    'Combina todos los tipos de pregunta', isDark, null),
-                // v35: en módulos de letras este modo sería trivial
-                if (!_isLetterModule) ...[
-                  const SizedBox(height: 10),
-                  _evalOption(ctx, Icons.translate, 'Quechua → Español',
-                      'Lee en quechua, elige el significado', isDark,
-                      QuestionType.quechuaToSpanish),
-                ],
-                const SizedBox(height: 10),
-                _evalOption(ctx, Icons.swap_horiz, 'Español → Quechua',
-                    'Lee en español, elige la palabra quechua', isDark,
-                    QuestionType.spanishToQuechua),
-                if (_hasAudio) ...[
-                  const SizedBox(height: 10),
-                  _evalOption(ctx, Icons.volume_up_rounded, 'Audio → Español',
-                      'Escucha la pronunciación, elige el significado', isDark,
-                      QuestionType.audioToSpanish),
-                ],
-                if (_hasImages) ...[
-                  const SizedBox(height: 10),
-                  _evalOption(ctx, Icons.image, 'Imagen → Quechua',
-                      'Mira la imagen, elige la palabra en quechua', isDark,
-                      QuestionType.imageToQuechua),
-                ],
-                if (_hasFillInBlankItems) ...[
-                  const SizedBox(height: 10),
-                  _evalOption(ctx, Icons.keyboard, 'Escribir Palabra',
-                      'Escribe la palabra quechua con tu teclado', isDark,
-                      QuestionType.fillInBlank),
-                ],
-                if (_hasScrambleItems) ...[
-                  const SizedBox(height: 10),
-                  _evalOption(ctx, Icons.sort_by_alpha, 'Ordenar Letras',
-                      'Ordena las letras desordenadas', isDark,
-                      QuestionType.scramble),
-                ],
-                if (_hasMemoryItems) ...[
                   const SizedBox(height: 20),
-                  Divider(color: isDark ? Colors.white12 : Colors.grey[300]),
-                  const SizedBox(height: 16),
                   Row(children: [
-                    Icon(Icons.videogame_asset, size: 18, color: _moduleColor),
+                    Icon(Icons.quiz, size: 18, color: _moduleColor),
                     const SizedBox(width: 8),
-                    Text('Juegos',
+                    Text('Evaluaciones',
                         style: AppTextStyles.h3.copyWith(
+                          // v31: título legible en dark
                             color: isDark ? Colors.white : null)),
                   ]),
+                  const SizedBox(height: 4),
+                  Text('Elige cómo quieres practicar',
+                      style: AppTextStyles.bodySmall.copyWith(
+                        // v31: subtítulo legible en dark
+                          color: isDark ? Colors.white60 : AppColors.textSecondary)),
                   const SizedBox(height: 16),
-                  _evalOption(ctx, Icons.grid_view_rounded, 'Juego de Memoria',
-                      'Encuentra los pares Quechua ↔ Español', isDark, null,
-                      isGame: true),
+                  _evalOption(ctx, Icons.shuffle, 'Mixto',
+                      online || !(_hasAudio || _hasImages)
+                          ? 'Combina todos los tipos de pregunta'
+                          : 'Sin internet: solo imágenes y audios ya descargados',
+                      isDark, null),
+                  // v35: en módulos de letras este modo sería trivial
+                  if (!_isLetterModule) ...[
+                    const SizedBox(height: 10),
+                    _evalOption(ctx, Icons.translate, 'Quechua → Español',
+                        'Lee en quechua, elige el significado', isDark,
+                        QuestionType.quechuaToSpanish),
+                  ],
+                  const SizedBox(height: 10),
+                  _evalOption(ctx, Icons.swap_horiz, 'Español → Quechua',
+                      'Lee en español, elige la palabra quechua', isDark,
+                      QuestionType.spanishToQuechua),
+                  if (_hasAudio) ...[
+                    const SizedBox(height: 10),
+                    _evalOption(ctx, Icons.volume_up_rounded, 'Audio → Español',
+                        online
+                            ? 'Escucha la pronunciación, elige el significado'
+                            : _needsInternet,
+                        isDark, QuestionType.audioToSpanish,
+                        enabled: online),
+                  ],
+                  if (_hasImages) ...[
+                    const SizedBox(height: 10),
+                    _evalOption(ctx, Icons.image, 'Imagen → Quechua',
+                        online
+                            ? 'Mira la imagen, elige la palabra en quechua'
+                            : _needsInternet,
+                        isDark, QuestionType.imageToQuechua,
+                        enabled: online),
+                  ],
+                  if (_hasFillInBlankItems) ...[
+                    const SizedBox(height: 10),
+                    _evalOption(ctx, Icons.keyboard, 'Escribir Palabra',
+                        'Escribe la palabra quechua con tu teclado', isDark,
+                        QuestionType.fillInBlank),
+                  ],
+                  if (_hasScrambleItems) ...[
+                    const SizedBox(height: 10),
+                    _evalOption(ctx, Icons.sort_by_alpha, 'Ordenar Letras',
+                        'Ordena las letras desordenadas', isDark,
+                        QuestionType.scramble),
+                  ],
+                  if (_hasMemoryItems) ...[
+                    const SizedBox(height: 20),
+                    Divider(color: isDark ? Colors.white12 : Colors.grey[300]),
+                    const SizedBox(height: 16),
+                    Row(children: [
+                      Icon(Icons.videogame_asset, size: 18, color: _moduleColor),
+                      const SizedBox(width: 8),
+                      Text('Juegos',
+                          style: AppTextStyles.h3.copyWith(
+                              color: isDark ? Colors.white : null)),
+                    ]),
+                    const SizedBox(height: 16),
+                    _evalOption(ctx, Icons.grid_view_rounded, 'Juego de Memoria',
+                        'Encuentra los pares Quechua ↔ Español', isDark, null,
+                        isGame: true),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         );
@@ -667,69 +688,69 @@ class _ModuleScreenState extends State<ModuleScreen> {
     );
   }
 
+  void _openEval(BuildContext ctx, QuestionType? type, {required bool isGame}) {
+    Navigator.pop(ctx);
+    final Widget screen = isGame
+        ? MemoryGameScreen(module: widget.module)
+        : EvaluationScreen(module: widget.module, filterType: type);
+    Navigator.push(context, MaterialPageRoute(builder: (_) => screen))
+        .then((_) => _refresh());
+  }
+
+  /// Opción del menú de evaluaciones. Con [enabled] en false se ve atenuada,
+  /// no responde al toque y muestra el ícono de sin internet.
   Widget _evalOption(BuildContext ctx, IconData icon, String label,
       String subtitle, bool isDark, QuestionType? type,
-      {bool isGame = false}) {
-    return InkWell(
-      onTap: () {
-        Navigator.pop(ctx);
-        if (isGame) {
-          Navigator.push(context,
-              MaterialPageRoute(
-                  builder: (_) => MemoryGameScreen(module: widget.module)))
-              .then((_) => _refresh());
-        } else {
-          Navigator.push(context,
-              MaterialPageRoute(
-                  builder: (_) =>
-                      EvaluationScreen(module: widget.module, filterType: type)))
-              .then((_) => _refresh());
-        }
-      },
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: isDark
-              ? Colors.white.withOpacity(0.06)   // v31: fondo legible dark
-              : _moduleColor.withOpacity(0.05),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-              color: isDark
-                  ? Colors.white.withOpacity(0.12) // v31: borde visible dark
-                  : _moduleColor.withOpacity(0.2)),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                  color: _moduleColor.withOpacity(isDark ? 0.2 : 0.1),
-                  borderRadius: BorderRadius.circular(10)),
-              child: Icon(icon, color: _moduleColor, size: 22),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label,
-                      style: AppTextStyles.bodyLarge.copyWith(
-                          fontWeight: FontWeight.w600,
-                          // v31: etiqueta siempre visible
-                          color: isDark ? Colors.white : AppColors.textPrimary)),
-                  const SizedBox(height: 2),
-                  Text(subtitle,
-                      style: AppTextStyles.bodySmall.copyWith(
-                        // v31: subtítulo legible en dark
-                          color: isDark ? Colors.white54 : AppColors.textSecondary)),
-                ],
+      {bool isGame = false, bool enabled = true}) {
+    return Opacity(
+      opacity: enabled ? 1 : 0.45,
+      child: InkWell(
+        onTap: enabled ? () => _openEval(ctx, type, isGame: isGame) : null,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isDark
+                ? Colors.white.withOpacity(0.06)   // v31: fondo legible dark
+                : _moduleColor.withOpacity(0.05),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+                color: isDark
+                    ? Colors.white.withOpacity(0.12) // v31: borde visible dark
+                    : _moduleColor.withOpacity(0.2)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                    color: _moduleColor.withOpacity(isDark ? 0.2 : 0.1),
+                    borderRadius: BorderRadius.circular(10)),
+                child: Icon(icon, color: _moduleColor, size: 22),
               ),
-            ),
-            Icon(Icons.arrow_forward_ios,
-                size: 16,
-                color: isDark ? Colors.white38 : AppColors.textSecondary),
-          ],
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label,
+                        style: AppTextStyles.bodyLarge.copyWith(
+                            fontWeight: FontWeight.w600,
+                            // v31: etiqueta siempre visible
+                            color: isDark ? Colors.white : AppColors.textPrimary)),
+                    const SizedBox(height: 2),
+                    Text(subtitle,
+                        style: AppTextStyles.bodySmall.copyWith(
+                          // v31: subtítulo legible en dark
+                            color: isDark ? Colors.white54 : AppColors.textSecondary)),
+                  ],
+                ),
+              ),
+              Icon(enabled ? Icons.arrow_forward_ios : Icons.wifi_off_rounded,
+                  size: 16,
+                  color: isDark ? Colors.white38 : AppColors.textSecondary),
+            ],
+          ),
         ),
       ),
     );

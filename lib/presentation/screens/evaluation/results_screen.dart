@@ -9,7 +9,7 @@ import '../../../data/models/item_model.dart';
 import '../../../data/models/question_model.dart';
 import 'evaluation_screen.dart';
 import '../modules/module_screen.dart';
-import 'package:cached_network_image/cached_network_image.dart';
+import '../../widgets/app_network_image.dart';
 
 /// ResultsScreen v24 — usa ItemModel en lugar de WordModel.
 class ResultsScreen extends StatefulWidget {
@@ -322,10 +322,9 @@ class _ResultsScreenState extends State<ResultsScreen> {
         borderRadius: BorderRadius.circular(8),
         child: SizedBox(
           height: 80, width: 80,
-          child: CachedNetworkImage(
-            imageUrl: item.imagePath ?? '', fit: BoxFit.cover,
-            errorWidget: (_, __, ___) =>
-                Icon(Icons.image, color: _moduleColor, size: 40),
+          child: AppNetworkImage(
+            url: item.imagePath ?? '',
+            errorWidget: Icon(Icons.image, color: _moduleColor, size: 40),
           ),
         ),
       );

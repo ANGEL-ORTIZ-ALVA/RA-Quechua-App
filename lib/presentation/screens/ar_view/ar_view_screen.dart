@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:model_viewer_plus/model_viewer_plus.dart';
-import 'package:audioplayers/audioplayers.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
+import '../../../core/utils/connection.dart';
+import '../../../core/utils/item_audio.dart';
 
 // ─────────────────────────────────────────────────────────────────
 // ArViewScreen v35 — visor 3D inline + RA web (WebXR en Chrome)
@@ -51,24 +51,19 @@ class ArViewScreen extends StatefulWidget {
 }
 
 class _ArViewScreenState extends State<ArViewScreen> {
-  final AudioPlayer _audioPlayer = AudioPlayer();
-  bool _isPlayingAudio = false;
+  final ItemAudio _audio = ItemAudio();
   bool _modelLoaded = false;
 
   @override
   void initState() {
     super.initState();
-    _audioPlayer.onPlayerStateChanged.listen((s) {
-      if (mounted) setState(() => _isPlayingAudio = s == PlayerState.playing);
-    });
-    _audioPlayer.onPlayerComplete.listen((_) {
-      if (mounted) setState(() => _isPlayingAudio = false);
-    });
+    _audio.addListener(_onAudioChanged);
+    Connection.refresh();
     _checkFirstTimeTutorial();
 
     // Audio automático al abrir
     Future.delayed(const Duration(milliseconds: 1200), () {
-      if (mounted) _playAudio();
+      if (mounted) _playAudio(quiet: true);
     });
 
     // Quitar overlay de carga después de 4 segundos
@@ -79,29 +74,25 @@ class _ArViewScreenState extends State<ArViewScreen> {
 
   @override
   void dispose() {
-    _audioPlayer.dispose();
+    _audio.dispose();
     super.dispose();
   }
 
   // ─────────────────────────────────────────────────────────────
   // AUDIO
   // ─────────────────────────────────────────────────────────────
-  Future<void> _playAudio() async {
+  void _onAudioChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Reproduce o detiene el audio. Al abrir la pantalla suena solo (quiet):
+  /// si en ese momento no se puede, no muestra aviso.
+  Future<void> _playAudio({bool quiet = false}) async {
     final url = widget.audioPath;
     if (url == null || url.isEmpty) return;
-    try {
-      if (_isPlayingAudio) {
-        await _audioPlayer.stop();
-        return;
-      }
-      setState(() => _isPlayingAudio = true);
-      final file = await DefaultCacheManager()
-          .getSingleFile(url)
-          .timeout(const Duration(seconds: 10));
-      await _audioPlayer.play(DeviceFileSource(file.path));
-    } catch (_) {
-      if (mounted) setState(() => _isPlayingAudio = false);
-    }
+    final played = await _audio.toggle(url);
+    if (!mounted) return;
+    if (!played && !quiet) ItemAudio.showUnavailable(context);
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -112,7 +103,17 @@ class _ArViewScreenState extends State<ArViewScreen> {
   static const String _webArPath = '/yachay-ra/';
 
   Future<void> _openWebAr() async {
-    if (_isPlayingAudio) await _audioPlayer.stop();
+    await _audio.stop();
+
+    // v36: sin internet, Chrome solo mostraría su página de error.
+    if (!await Connection.refresh()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+            'La realidad aumentada necesita internet. Conéctate y vuelve a intentarlo.'),
+      ));
+      return;
+    }
 
     // Uri.https codifica los parámetros (incluido el %2F de la URL de
     // Firebase), así la página recibe la URL del modelo intacta.
@@ -379,7 +380,7 @@ class _ArViewScreenState extends State<ArViewScreen> {
                     duration: const Duration(milliseconds: 200),
                     width: 52, height: 52,
                     decoration: BoxDecoration(
-                      color: _isPlayingAudio
+                      color: _audio.isPlaying
                           ? AppColors.error.withOpacity(0.9)
                           : widget.moduleColor,
                       shape: BoxShape.circle,
@@ -391,8 +392,14 @@ class _ArViewScreenState extends State<ArViewScreen> {
                             offset: const Offset(0, 3))
                       ],
                     ),
-                    child: Icon(
-                      _isPlayingAudio
+                    child: _audio.isLoading
+                        ? const Padding(
+                      padding: EdgeInsets.all(15),
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2.5, color: Colors.white),
+                    )
+                        : Icon(
+                      _audio.isPlaying
                           ? Icons.stop_rounded
                           : Icons.volume_up_rounded,
                       color: Colors.white,
@@ -484,18 +491,25 @@ class _ArViewScreenState extends State<ArViewScreen> {
               // Botón de Realidad Aumentada (abre la RA web en Chrome)
               SizedBox(
                 width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: _openWebAr,
-                  icon: const Icon(Icons.view_in_ar),
-                  label: const Text('Ver en Realidad Aumentada'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: widget.moduleColor,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    textStyle: const TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.w600),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
+                // v36: sin internet se apaga y vuelve solo al reconectarse.
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: Connection.online,
+                  builder: (_, online, __) => ElevatedButton.icon(
+                    onPressed: online ? _openWebAr : null,
+                    icon: Icon(
+                        online ? Icons.view_in_ar : Icons.wifi_off_rounded),
+                    label: Text(online
+                        ? 'Ver en Realidad Aumentada'
+                        : 'Sin internet para la RA'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: widget.moduleColor,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      textStyle: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w600),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
                   ),
                 ),
               ),

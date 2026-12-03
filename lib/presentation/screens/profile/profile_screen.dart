@@ -120,7 +120,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Mi Perfil',
+                  'Mi perfil',
                   style: AppTextStyles.h1.copyWith(
                     color: isDark ? Colors.white : null,
                   ),

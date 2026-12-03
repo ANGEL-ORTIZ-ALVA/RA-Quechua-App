@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
-import 'package:audioplayers/audioplayers.dart';
-import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../core/utils/streak_helper.dart';
 import '../../../core/utils/achievements_helper.dart';
+import '../../../core/utils/connection.dart';
+import '../../../core/utils/item_audio.dart';
 import '../../../data/datasources/database_helper.dart';
 import '../../../data/models/item_model.dart';
 import '../../../data/models/lesson_model.dart';
 import '../../../data/models/module_model.dart';
 import '../ar_view/ar_view_screen.dart';
 import '../evaluation/evaluation_screen.dart';
+import '../../widgets/app_network_image.dart';
 
 /// LessonDetailScreen — flujo de lección estilo Duolingo.
 /// Estructura: Teoría → Item 1 → Item 2 → ... → Completado
@@ -22,6 +22,13 @@ import '../evaluation/evaluation_screen.dart';
 /// general: la lección da 2 estrellas y la 3ª se gana con la evaluación
 /// (antes daban 3 estrellas directas por no tener evaluación). Se quitaron
 /// dos imports sin uso (lesson_progress_model, question_model).
+///
+/// v36: la imagen del ítem es un solo widget (_itemImage, antes repetido en
+/// palabras y reglas), mide 260 de alto (antes 200) y usa AppNetworkImage
+/// (caché + enfoque). El audio usa ItemAudio: un toque a la vez mientras
+/// carga, aviso si no hay internet y botón sin AnimatedSwitcher (con toques
+/// muy seguidos rompía la página). Sin internet, "Ver en RA" se apaga y
+/// vuelve solo al reconectarse.
 class LessonDetailScreen extends StatefulWidget {
   final LessonModel lesson;
   final ModuleModel module;
@@ -38,11 +45,10 @@ class LessonDetailScreen extends StatefulWidget {
 
 class _LessonDetailScreenState extends State<LessonDetailScreen> {
   final PageController _pageController = PageController();
-  final AudioPlayer _audioPlayer = AudioPlayer();
+  final ItemAudio _audio = ItemAudio();
 
   List<ItemModel> _items = [];
   bool _isLoading = true;
-  bool _isPlayingAudio = false;
   int _currentPage = 0;
 
   int _moduleItemCount = 0;
@@ -60,7 +66,8 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
   void initState() {
     super.initState();
     _loadItems();
-    _setupAudio();
+    _audio.addListener(_onAudioChanged);
+    Connection.refresh();
   }
 
   Future<void> _loadItems() async {
@@ -76,19 +83,14 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
     }
   }
 
-  void _setupAudio() {
-    _audioPlayer.onPlayerStateChanged.listen((s) {
-      if (mounted) setState(() => _isPlayingAudio = s == PlayerState.playing);
-    });
-    _audioPlayer.onPlayerComplete.listen((_) {
-      if (mounted) setState(() => _isPlayingAudio = false);
-    });
+  void _onAudioChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     _pageController.dispose();
-    _audioPlayer.dispose();
+    _audio.dispose();
     super.dispose();
   }
 
@@ -123,19 +125,27 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
 
   Future<void> _playAudio(String? url) async {
     if (url == null || url.isEmpty) return;
-    try {
-      if (_isPlayingAudio) {
-        await _audioPlayer.stop();
-        return;
-      }
-      setState(() => _isPlayingAudio = true);
-      final file = await DefaultCacheManager()
-          .getSingleFile(url)
-          .timeout(const Duration(seconds: 10));
-      await _audioPlayer.play(DeviceFileSource(file.path));
-    } catch (_) {
-      if (mounted) setState(() => _isPlayingAudio = false);
-    }
+    final played = await _audio.toggle(url);
+    if (!mounted) return;
+    if (!played) ItemAudio.showUnavailable(context);
+  }
+
+  void _openAr(ItemModel item) {
+    _audio.stop();
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ArViewScreen(
+          itemContentQuechua: item.contentQuechua,
+          itemContentSpanish: item.contentSpanish,
+          phonetic: item.phonetic,
+          model3dPath: item.model3dPath!,
+          moduleColor: _moduleColor,
+          audioPath: item.audioPath,
+          itemId: item.id,
+        ),
+      ),
+    );
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -144,24 +154,30 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
   // Muestra "Audio próximamente" cuando no hay grabación.
   // ─────────────────────────────────────────────────────────────
   Widget _audioButton({required bool hasAudio, String? audioUrl}) {
-    final bool playing = hasAudio && _isPlayingAudio;
+    final bool playing = hasAudio && _audio.isPlaying;
+    final bool loading = hasAudio && _audio.isLoading;
     return SizedBox(
       width: double.infinity,
       child: ElevatedButton.icon(
         onPressed: hasAudio ? () => _playAudio(audioUrl) : null,
-        icon: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
-          child: Icon(
-            hasAudio
-                ? (playing ? Icons.stop_rounded : Icons.volume_up_rounded)
-                : Icons.volume_off_rounded,
-            key: ValueKey(hasAudio ? playing : 'off'),
-            size: 20,
-          ),
+        // Ícono sin AnimatedSwitcher: con toques muy seguidos repetía la misma
+        // clave mientras animaba y rompía la página ('_elements.contains').
+        icon: loading
+            ? const SizedBox(
+          width: 20,
+          height: 20,
+          child: CircularProgressIndicator(
+              strokeWidth: 2, color: AppColors.textLight),
+        )
+            : Icon(
+          hasAudio
+              ? (playing ? Icons.stop_rounded : Icons.volume_up_rounded)
+              : Icons.volume_off_rounded,
+          size: 20,
         ),
         label: Text(
           hasAudio
-              ? (playing ? 'Detener' : 'Escuchar')
+              ? (loading ? 'Cargando...' : playing ? 'Detener' : 'Escuchar')
               : 'Audio próximamente',
         ),
         style: ElevatedButton.styleFrom(
@@ -222,7 +238,7 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
               controller: _pageController,
               physics: const PageScrollPhysics(),
               onPageChanged: (i) {
-                if (_isPlayingAudio) _audioPlayer.stop();
+                _audio.stop();
                 setState(() => _currentPage = i);
               },
               itemCount: _totalPages,
@@ -402,35 +418,7 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
           24, 8, 24, 24 + MediaQuery.of(context).padding.bottom),
       child: Column(
         children: [
-          if (item.hasImage)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: SizedBox(
-                  height: 200,
-                  width: double.infinity,
-                  child: CachedNetworkImage(
-                    imageUrl: item.imagePath!,
-                    fit: BoxFit.cover,
-                    placeholder: (_, __) => Container(
-                      color: _moduleColor.withOpacity(0.1),
-                      child: Center(
-                          child: CircularProgressIndicator(
-                              valueColor:
-                              AlwaysStoppedAnimation(_moduleColor))),
-                    ),
-                    errorWidget: (_, __, ___) => Container(
-                      height: 80,
-                      color: _moduleColor.withOpacity(0.1),
-                      child: Icon(Icons.image_outlined,
-                          size: 40,
-                          color: _moduleColor.withOpacity(0.4)),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          if (item.hasImage) _itemImage(item),
 
           Card(
             elevation: 4,
@@ -493,33 +481,26 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
             if (item.has3dModel) ...[
               const SizedBox(width: 12),
               Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    if (_isPlayingAudio) _audioPlayer.stop();
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => ArViewScreen(
-                          itemContentQuechua: item.contentQuechua,
-                          itemContentSpanish: item.contentSpanish,
-                          phonetic: item.phonetic,
-                          model3dPath: item.model3dPath!,
-                          moduleColor: _moduleColor,
-                          audioPath: item.audioPath,
-                          itemId: item.id,
-                        ),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.view_in_ar),
-                  label: const Text('Ver en RA'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.accent,
-                    foregroundColor: AppColors.textLight,
-                    padding:
-                    const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
+                // v36: el modelo 3D y la RA se descargan de internet; sin
+                // conexión el botón se apaga y vuelve solo al reconectarse.
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: Connection.online,
+                  builder: (_, online, __) => ElevatedButton.icon(
+                    onPressed: online ? () => _openAr(item) : null,
+                    icon: Icon(
+                        online ? Icons.view_in_ar : Icons.wifi_off_rounded),
+                    label: Text(online ? 'Ver en RA' : 'Sin internet'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: AppColors.textLight,
+                      disabledBackgroundColor:
+                      isDark ? Colors.grey.shade800 : Colors.grey.shade300,
+                      disabledForegroundColor:
+                      isDark ? Colors.grey.shade500 : Colors.grey.shade600,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
                   ),
                 ),
               ),
@@ -597,6 +578,34 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
     );
   }
 
+  // ─── IMAGEN DEL ÍTEM (palabras y reglas) ───
+  Widget _itemImage(ItemModel item) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: SizedBox(
+          height: 260,
+          width: double.infinity,
+          child: AppNetworkImage(
+            url: item.imagePath!,
+            placeholder: Container(
+              color: _moduleColor.withOpacity(0.1),
+              child: Center(
+                  child: CircularProgressIndicator(
+                      valueColor: AlwaysStoppedAnimation(_moduleColor))),
+            ),
+            errorWidget: Container(
+              color: _moduleColor.withOpacity(0.1),
+              child: Icon(Icons.image_outlined,
+                  size: 40, color: _moduleColor.withOpacity(0.4)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   // ─── TARJETA PARA item_type = 'rule' ───
   Widget _buildRulePage(ItemModel item, bool isDark) {
     return SingleChildScrollView(
@@ -606,35 +615,7 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
         children: [
 
           // ── Imagen PRIMERO (mismo orden que _buildItemPage) ──────
-          if (item.hasImage)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: SizedBox(
-                  height: 200,
-                  width: double.infinity,
-                  child: CachedNetworkImage(
-                    imageUrl: item.imagePath!,
-                    fit: BoxFit.cover,
-                    placeholder: (_, __) => Container(
-                      color: _moduleColor.withOpacity(0.1),
-                      child: Center(
-                          child: CircularProgressIndicator(
-                              valueColor:
-                              AlwaysStoppedAnimation(_moduleColor))),
-                    ),
-                    errorWidget: (_, __, ___) => Container(
-                      height: 80,
-                      color: _moduleColor.withOpacity(0.1),
-                      child: Icon(Icons.image_outlined,
-                          size: 40,
-                          color: _moduleColor.withOpacity(0.4)),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          if (item.hasImage) _itemImage(item),
 
           // ── Tarjeta de contenido ─────────────────────────────────
           Card(

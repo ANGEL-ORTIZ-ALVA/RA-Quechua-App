@@ -1,19 +1,19 @@
 import 'package:flutter/material.dart';
 import 'dart:math';
 import 'dart:async';
-import 'dart:io';
-import 'package:audioplayers/audioplayers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
+import '../../../core/utils/connection.dart';
+import '../../../core/utils/item_audio.dart';
+import '../../../core/utils/media_cache.dart';
 import '../../../data/datasources/database_helper.dart';
 import '../../../data/models/item_model.dart';
 import '../../../data/models/module_model.dart';
 import '../../../data/models/question_model.dart';
 import '../../../data/models/evaluation_model.dart';
 import 'results_screen.dart';
+import '../../widgets/app_network_image.dart';
 
 /// EvaluationScreen v35:
 /// - Módulos con 3 ítems (M23 Imayna, M24 Vocales): antes la evaluación se
@@ -26,6 +26,11 @@ import 'results_screen.dart';
 ///   frente a Imaynata? "¿Cómo? (modo)").
 /// - EvaluationScreen.minItems (3) es el mínimo compartido con ModuleScreen
 ///   y LessonDetailScreen.
+/// - v36: imagen de 220 de alto (antes 180) con AppNetworkImage (caché +
+///   enfoque); el audio usa ItemAudio (un toque a la vez mientras carga y un
+///   solo aviso si no hay internet).
+/// - v36: sin internet usa solo las imágenes y audios ya descargados; las
+///   demás preguntas pasan a texto (Connection + MediaCache.isSaved).
 /// - Opciones sin textos repetidos.
 /// - Ítems tipo 'rule' (letras de M24/M25): ya no se usa Quechua→Español
 ///   (ni en modo mixto ni en el respaldo sin conexión), que era trivial (la
@@ -64,8 +69,7 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
   int _currentQuestionIndex = 0;
   bool _isLoading = true;
 
-  final AudioPlayer _audioPlayer = AudioPlayer();
-  bool _isPlayingAudio = false;
+  final ItemAudio _audio = ItemAudio();
 
   String _difficulty = 'Qallariq';
   int _optionsCount = 4;
@@ -167,21 +171,16 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
   void initState() {
     super.initState();
     _loadDifficultyAndGenerate();
-    _setupAudioListeners();
+    _audio.addListener(_onAudioChanged);
   }
 
-  void _setupAudioListeners() {
-    _audioPlayer.onPlayerStateChanged.listen((state) {
-      if (mounted) setState(() => _isPlayingAudio = state == PlayerState.playing);
-    });
-    _audioPlayer.onPlayerComplete.listen((_) {
-      if (mounted) setState(() => _isPlayingAudio = false);
-    });
+  void _onAudioChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
-    _audioPlayer.dispose();
+    _audio.dispose();
     _questionTimer?.cancel();
     _fillController.dispose();
     _fillFocusNode.dispose();
@@ -231,25 +230,25 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
 
   Future<void> _playAudio(String? url) async {
     if (url == null || url.isEmpty) return;
-    try {
-      if (_isPlayingAudio) { await _audioPlayer.stop(); return; }
-      setState(() => _isPlayingAudio = true);
-      final file = await DefaultCacheManager()
-          .getSingleFile(url)
-          .timeout(const Duration(seconds: 10));
-      await _audioPlayer.play(DeviceFileSource(file.path));
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isPlayingAudio = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: const Text('Sin conexión. Conéctate a internet para escuchar el audio.'),
-          backgroundColor: const Color(0xFF616161),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          duration: const Duration(seconds: 2),
-        ));
-      }
+    final played = await _audio.toggle(url);
+    if (!mounted) return;
+    if (!played) ItemAudio.showUnavailable(context);
+  }
+
+  /// URLs de imágenes y audios de [items] que ya están guardados en el
+  /// celular, para armar la evaluación sin internet.
+  Future<Set<String>> _savedMedia(List<ItemModel> items) async {
+    final urls = <String>{
+      for (final i in items) ...[
+        if (i.hasImage) i.imagePath!,
+        if (i.hasAudio) i.audioPath!,
+      ],
+    };
+    final saved = <String>{};
+    for (final url in urls) {
+      if (await MediaCache.isSaved(url)) saved.add(url);
     }
+    return saved;
   }
 
   // ================================================================
@@ -359,33 +358,29 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
           : <ItemModel>[];
 
       final random = Random();
-      final hasAudio  = usableItems.any((i) => i.hasAudio);
-      final hasImages = usableItems.any((i) => i.hasImage);
       final hasFillCandidates     = usableItems.any((i) => _isSuitableForFillInBlank(i.contentQuechua));
       final hasScrambleCandidates = usableItems.any((i) => _isSuitableForScramble(i.contentQuechua));
 
-      bool isOnline = true;
-      try {
-        final result = await InternetAddress.lookup('google.com')
-            .timeout(const Duration(seconds: 3));
-        isOnline = result.isNotEmpty && result[0].rawAddress.isNotEmpty;
-      } catch (_) { isOnline = false; }
+      // v36: sin internet solo sirven las imágenes y audios que ya están
+      // guardados en el celular; las demás preguntas pasan a texto.
+      final isOnline = await Connection.refresh();
+      final saved = isOnline ? const <String>{} : await _savedMedia(usableItems);
+      bool imageOk(ItemModel i) =>
+          i.hasImage && (isOnline || saved.contains(i.imagePath));
+      bool audioOk(ItemModel i) =>
+          i.hasAudio && (isOnline || saved.contains(i.audioPath));
 
-      final effectiveHasAudio  = hasAudio && isOnline;
-      final effectiveHasImages = hasImages && isOnline;
+      final effectiveHasAudio  = usableItems.any(audioOk);
+      final effectiveHasImages = usableItems.any(imageOk);
 
       List<QuestionType> availableTypes;
 
       if (widget.filterType != null) {
-        if (!isOnline && (widget.filterType == QuestionType.audioToSpanish ||
-            widget.filterType == QuestionType.imageToQuechua)) {
-          if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: const Text('Sin conexión. Se usarán preguntas de texto.'),
-            backgroundColor: const Color(0xFF616161),
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            duration: const Duration(seconds: 2),
-          ));
+        final mediaMissing =
+            (widget.filterType == QuestionType.audioToSpanish && !effectiveHasAudio) ||
+                (widget.filterType == QuestionType.imageToQuechua && !effectiveHasImages);
+        if (!isOnline && mediaMissing) {
+          _showInfo('Sin conexión. Se usarán preguntas de texto.');
           availableTypes = [QuestionType.quechuaToSpanish, QuestionType.spanishToQuechua];
         } else if (widget.filterType == QuestionType.fillInBlank && !hasFillCandidates) {
           _showError('Este módulo no tiene items aptos para "Escribir"');
@@ -397,6 +392,11 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
           availableTypes = [widget.filterType!];
         }
       } else {
+        final someMediaMissing = usableItems.any(
+                (i) => (i.hasImage && !imageOk(i)) || (i.hasAudio && !audioOk(i)));
+        if (!isOnline && someMediaMissing) {
+          _showInfo('Sin internet: se usarán solo las imágenes y audios ya descargados.');
+        }
         switch (_difficulty) {
           case "Hamawt'a":
             availableTypes = [
@@ -450,10 +450,10 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
       for (final correct in selected) {
         var type = availableTypes[random.nextInt(availableTypes.length)];
 
-        if (type == QuestionType.imageToQuechua && !correct.hasImage) {
+        if (type == QuestionType.imageToQuechua && !imageOk(correct)) {
           type = QuestionType.spanishToQuechua;
         }
-        if (type == QuestionType.audioToSpanish && !correct.hasAudio) {
+        if (type == QuestionType.audioToSpanish && !audioOk(correct)) {
           type = QuestionType.quechuaToSpanish;
         }
         if (type == QuestionType.fillInBlank && !_isSuitableForFillInBlank(correct.contentQuechua)) {
@@ -472,7 +472,7 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
         if (type == QuestionType.quechuaToSpanish &&
             correct.itemType == ItemType.rule &&
             widget.filterType != QuestionType.quechuaToSpanish) {
-          type = (correct.hasImage && effectiveHasImages)
+          type = imageOk(correct)
               ? QuestionType.imageToQuechua
               : QuestionType.spanishToQuechua;
         }
@@ -541,7 +541,7 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
   }
 
   void _selectAnswer(String answer) {
-    if (_isPlayingAudio) _audioPlayer.stop();
+    _audio.stop();
     setState(() => _questions[_currentQuestionIndex].selectedAnswer = answer);
   }
 
@@ -560,7 +560,7 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
   }
 
   void _nextQuestion() {
-    if (_isPlayingAudio) _audioPlayer.stop();
+    _audio.stop();
     _fillFocusNode.unfocus();
     if (_currentQuestionIndex < _questions.length - 1) {
       setState(() => _currentQuestionIndex++);
@@ -573,7 +573,7 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
 
   void _previousQuestion() {
     if (!_canGoBack) return;
-    if (_isPlayingAudio) _audioPlayer.stop();
+    _audio.stop();
     _fillFocusNode.unfocus();
     if (_currentQuestionIndex > 0) {
       setState(() => _currentQuestionIndex--);
@@ -585,7 +585,7 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
   // FINALIZAR EVALUACIÓN — v27: conecta con estrellas
   // ================================================================
   Future<void> _finishEvaluation() async {
-    if (_isPlayingAudio) _audioPlayer.stop();
+    _audio.stop();
     _fillFocusNode.unfocus();
     _questionTimer?.cancel();
 
@@ -642,6 +642,17 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(msg), backgroundColor: AppColors.error));
     Navigator.pop(context);
+  }
+
+  void _showInfo(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: const Color(0xFF616161),
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      duration: const Duration(seconds: 3),
+    ));
   }
 
   // ================================================================
@@ -898,14 +909,13 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
       return ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: SizedBox(
-          height: 180, width: double.infinity,
-          child: CachedNetworkImage(
-            imageUrl: item.imagePath ?? '',
-            fit: BoxFit.cover,
-            placeholder: (_, __) => Center(
+          height: 220, width: double.infinity,
+          child: AppNetworkImage(
+            url: item.imagePath ?? '',
+            placeholder: Center(
                 child: CircularProgressIndicator(
                     valueColor: AlwaysStoppedAnimation(_moduleColor))),
-            errorWidget: (_, __, ___) => Center(
+            errorWidget: Center(
               child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                 Icon(Icons.image_not_supported,
                     size: 40, color: _moduleColor.withOpacity(0.3)),
@@ -921,26 +931,35 @@ class _EvaluationScreenState extends State<EvaluationScreen> {
     }
 
     if (question.type == QuestionType.audioToSpanish) {
+      final playing = _audio.isPlaying;
+      final loading = _audio.isLoading;
       return Column(children: [
         GestureDetector(
           onTap: () => _playAudio(item.audioPath),
           child: Container(
             width: 100, height: 100,
             decoration: BoxDecoration(
-              color: _isPlayingAudio ? _moduleColor : _moduleColor.withOpacity(0.15),
+              color: playing ? _moduleColor : _moduleColor.withOpacity(0.15),
               shape: BoxShape.circle,
-              boxShadow: _isPlayingAudio
+              boxShadow: playing
                   ? [BoxShadow(color: _moduleColor.withOpacity(0.4), blurRadius: 20, spreadRadius: 2)]
                   : null,
             ),
-            child: Icon(
-              _isPlayingAudio ? Icons.stop_rounded : Icons.volume_up_rounded,
-              color: _isPlayingAudio ? Colors.white : _moduleColor, size: 48,
+            child: loading
+                ? Padding(
+              padding: const EdgeInsets.all(30),
+              child: CircularProgressIndicator(
+                  strokeWidth: 3,
+                  valueColor: AlwaysStoppedAnimation(_moduleColor)),
+            )
+                : Icon(
+              playing ? Icons.stop_rounded : Icons.volume_up_rounded,
+              color: playing ? Colors.white : _moduleColor, size: 48,
             ),
           ),
         ),
         const SizedBox(height: 12),
-        Text(_isPlayingAudio ? 'Reproduciendo...' : 'Toca para escuchar',
+        Text(loading ? 'Cargando...' : playing ? 'Reproduciendo...' : 'Toca para escuchar',
             style: AppTextStyles.bodySmall.copyWith(
                 color: isDark ? Colors.white38 : AppColors.textSecondary)),
       ]);

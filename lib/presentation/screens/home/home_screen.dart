@@ -5,6 +5,7 @@ import '../../../core/constants/app_text_styles.dart';
 import '../../../core/utils/streak_helper.dart';
 import '../../../data/datasources/database_helper.dart';
 import '../../../data/models/module_model.dart';
+import '../../widgets/app_network_image.dart';
 import '../modules/module_screen.dart';
 import '../profile/profile_screen.dart';
 import '../stats/stats_screen.dart';
@@ -627,15 +628,15 @@ class _HomeTabState extends State<_HomeTab> {
                 const BorderRadius.vertical(top: Radius.circular(13)),
                 child: SizedBox(
                   width: double.infinity,
-                  height: 90,
+                  // v36: 120 (antes 90) para que la portada no se corte tanto;
+                  // el enfoque de cada imagen lo pone AppNetworkImage.
+                  height: 120,
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      Image.network(
-                        module.imagePath,
-                        fit: BoxFit.cover,
-                        alignment: Alignment.center,
-                        errorBuilder: (_, __, ___) => Container(
+                      AppNetworkImage(
+                        url: module.imagePath,
+                        errorWidget: Container(
                           color: mc.withOpacity(0.2),
                           child: Icon(
                               AppColors.getModuleIcon(module.icon),
