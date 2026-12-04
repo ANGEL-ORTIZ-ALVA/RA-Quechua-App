@@ -117,3 +117,15 @@ app.*.symbols
 !**/ios/**/default.perspectivev3
 !/packages/flutter_tools/test/data/dart_dependencies_test/**/.packages
 !/dev/ci/**/Gemfile.lock
+
+# Android Studio / IntelliJ: configuración local de cada computadora
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Salida de flutter analyze
+analyze.txt
+
+# La app sí guarda pubspec.lock: así el APK siempre usa las mismas versiones de paquetes.
+!pubspec.lock
